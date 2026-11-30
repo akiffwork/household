@@ -2,7 +2,7 @@ import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras'];
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket'];
 const S = {}; COLS.forEach(c => S[c] = []);
 const mem = {};
 let db = null, mode = 'loading', loaded = false;
@@ -384,7 +384,7 @@ function settingsForm(){ const s = settings();
  const f = $('#sheetForm').elements;
  $('#addm').onclick = () => { addMember(f); setTimeout(settingsForm, 60); };
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
- if (f.zon) { f.zon.onchange = () => { $('#zbox').hidden = !f.zon.checked; }; f.zst.onchange = () => { const n = NISAB.find(x => x[0] === f.zst.value); if (n && n[1]) f.znis.value = n[1]; }; }
+ if (f.zon) { f.zon.onchange = () => { $('#zbox').hidden = !f.zon.checked; }; f.zst.onchange = () => { const n = NISAB.find(x => x[0] === f.zst.value); f.znis.value = n && n[1] ? n[1] : ''; }; }
  $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
  $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { if (c === 'members' && x.email) { api.upd('members', x.id, {ex: false, chip: 0}); return; } n++; delFile(x.file); api.del(c, x.id); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
  $('#wipeAll').onclick = e => { const b = e.currentTarget; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Tap again to delete all'; return; } closeSheet(); wipeAll(); };
@@ -417,10 +417,10 @@ function moneyHeader(k){ const view = ui.view === 'me' && me() ? 'me' : 'home';
  const sw = me() ? '<div class="vsw" role="tablist">'+[['home','Household'],['me','Me']].map(([v,l]) => '<button type="button" role="tab" aria-selected="'+(view===v)+'" class="'+(view===v?'on':'')+'" data-view="'+v+'">'+l+'</button>').join('')+'</div>' : '';
  let inc, parts, lab, missing;
  if (view === 'home') { inc = potIn(k);
-  parts = [['Commitments', sum(activeBills(k, isHome), b => b.amt), '#f6d37f'], ['Spent', sum(monthSpend(k, isHome), x => x.amt), '#7d3a26']];
+  parts = [['Commitments', sum(activeBills(k, isHome), b => b.amt), '#f6d37f'], ['Spent', sum(monthSpend(k, isHome), x => x.amt), '#7d3a26'], ...(givenFrom('home', k) ? [['Given to family', Math.max(0, givenFrom('home', k) - repaidTo('home', k)), '#d9a98f']] : [])];
   lab = 'Household pot, ' + mLabel(k); missing = 'Set each person\'s chip-in under Household to see what is left in the pot.'; }
  else { inc = (Number(myMoney.income) || 0) + nafIn(k);
-  parts = [['Chip-in', myChip(k), '#fff1e2'], ...(nafOut(k) ? [['Nafkah', nafOut(k), '#e8b4a0']] : []), ...(zakatOut(k) ? [['Zakat', zakatOut(k), '#a9c4a0']] : []), ['My commitments', sum(activeBills(k, isMine), b => b.amt), '#f6d37f'], ['My spending', sum(monthSpend(k, isMine), x => x.amt), '#7d3a26']];
+  parts = [['Chip-in', myChip(k), '#fff1e2'], ...(nafOut(k) ? [['Nafkah', nafOut(k), '#e8b4a0']] : []), ...(zakatOut(k) ? [['Zakat', zakatOut(k), '#a9c4a0']] : []), ...(givenFrom(meId(), k) ? [['Given to family', Math.max(0, givenFrom(meId(), k) - repaidTo(meId(), k)), '#d9a98f']] : []), ['My commitments', sum(activeBills(k, isMine), b => b.amt), '#f6d37f'], ['My spending', sum(monthSpend(k, isMine), x => x.amt), '#7d3a26']];
   lab = 'Left for me, ' + mLabel(k); missing = 'Add your income under Household. Only you will see it.'; }
  const out = sum(parts, p => p[1]), left = inc - out;
  if (!inc) return '<div class="hero">'+sw+'<div class="lab">'+esc(lab)+'</div><div class="big">'+rm(out)+'</div><div class="lab">going out this month. <button class="link" data-act="settings" style="color:var(--onHead);text-decoration:underline">'+esc(missing)+'</button></div></div>';
@@ -481,7 +481,7 @@ function announceNafkah(){ if (!meId()) return; nafPayers().filter(m => m.nafkah
 
 /* ---------- zakat pendapatan: 2.5% of income, private to each person ---------- */
 // Nisab is set by each state's zakat centre from 85 g of gold (2026: WP RM33,996 a year; Selangor RM42,047 for Jan to Jun).
-const NISAB = [['Selangor', 42047], ['Wilayah Persekutuan', 33996], ['Other state', 0]];
+const NISAB = [['Pahang', 0], ['Selangor', 42047], ['Wilayah Persekutuan', 33996], ['Other state', 0]];
 const zk = () => myMoney.zakat || {};
 function zakatCalc(){ const z = zk(); if (!z.on) return {amt: 0}; if (z.method === 'fixed') return {amt: num(z.fixed), how: 'Fixed amount'};
  const base = num(z.base) || (Number(myMoney.income) || 0), net = Math.max(0, base - (z.method === 'net' ? num(z.deduct) : 0)); const nis = num(z.nisab);
@@ -493,9 +493,9 @@ function zakatFields(){ const z = zk(), on = !!z.on;
  return '<label>Zakat pendapatan</label><label class="cb"><input type="checkbox" name="zon"'+(on?' checked':'')+'> I pay zakat pendapatan each month</label><div id="zbox"'+(on?'':' hidden')+'>' +
   '<div class="two"><div>'+field('How to count', '<select name="zm">'+[['gross','Gross: 2.5% of all income'],['net','After deductions (had kifayah)'],['fixed','Fixed amount (e.g. salary deduction)']].map(([v,l]) => opt(v, l, z.method || 'gross')).join('')+'</select>')+'</div><div>'+field('Income for zakat (RM a month)', inp('zbase', z.base, 'inputmode="decimal" placeholder="Gross salary + allowances"'))+'</div></div>' +
   '<div class="two"><div>'+field('Deductions (RM a month)', inp('zded', z.deduct, 'inputmode="decimal" placeholder="Self, spouse, kids, EPF"'))+'</div><div>'+field('Fixed amount (RM a month)', inp('zfix', z.fixed, 'inputmode="decimal" placeholder="Only for fixed"'))+'</div></div>' +
-  '<div class="two"><div>'+field('Pay to (state where you work)', '<select name="zst">'+NISAB.map(([s]) => opt(s, s, z.state || 'Selangor')).join('')+'</select>')+'</div><div>'+field('Nisab (RM a year)', inp('znis', z.nisab ?? 42047, 'inputmode="decimal"'))+'</div></div>' +
+  '<div class="two"><div>'+field('Pay to (state where you work)', '<select name="zst">'+NISAB.map(([s]) => opt(s, s, z.state || 'Pahang')).join('')+'</select>')+'</div><div>'+field('Nisab (RM a year)', inp('znis', z.nisab, 'inputmode="decimal" placeholder="From your zakat centre"'))+'</div></div>' +
   '<div class="two"><div>'+field('Pay on day', inp('zday', z.day, 'inputmode="numeric" placeholder="e.g. 26"'))+'</div><div style="display:flex;align-items:end"><label class="cb"><input type="checkbox" name="zsal"'+(z.salary?' checked':'')+'> Deducted from my salary (no reminder)</label></div></div>' +
-  '<p class="note">Rate is 2.5%. Zakat is due when your yearly income (after deductions, if you use that method) reaches the nisab of the state where you work. Deduction amounts for self, spouse and each child differ by state, so use your zakat centre\'s calculator (LZS for Selangor, PPZ-MAIWP for KL). Nisab moves with the gold price, so check it each year. Only you see your amount; your spouse only sees whether it is paid.</p></div>'; }
+  '<p class="note">Rate is 2.5%. Zakat is due when your yearly income (after deductions, if you use that method) reaches the nisab of the state where you work. Deduction amounts for self, spouse and each child differ by state, so use your zakat centre\'s calculator (Pusat Kutipan Zakat Pahang for Pahang, LZS for Selangor, PPZ-MAIWP for KL). Leave nisab empty to skip the check. Nisab moves with the gold price, so check it each year. Only you see your amount; your spouse only sees whether it is paid.</p></div>'; }
 function saveZakat(f){ if (!f.zon) return; const on = f.zon.checked; const z = {on, method: f.zm.value, base: num(f.zbase.value) || '', deduct: num(f.zded.value) || '', fixed: num(f.zfix.value) || '', state: f.zst.value, nisab: num(f.znis.value) || 0, day: Math.min(31, Math.max(0, Math.round(num(f.zday.value)))) || 0, salary: f.zsal.checked};
  if (JSON.stringify(z) !== JSON.stringify(zk())) { saveMyMoney({zakat: z}); api.upd('members', me().id, {zakatOn: on, zakatDay: z.day, zakatSalary: z.salary}); } }
 function zakatRow(k){ const c = zakatCalc(), z = zk(), done = zakatPaidK(k), due = billDue({day: z.day || daysIn(k)}, k), dd = diff(due);
@@ -505,6 +505,48 @@ function zakatYear(y){ return sum(Object.entries(myMoney.zakatPaid || {}).filter
 // Household: who has paid this month (status only, never amounts).
 function zakatHouseCard(k){ const ms = S.members.filter(m => m.zakatOn); if (!ms.length) return '';
  return '<div class="card"><h3>Zakat pendapatan, '+esc(mLabel(k))+'</h3>'+ms.map(m => { const paid = m.zakatSalary || !!(m.zakatPaid||{})[k]; return '<div class="row">'+av(m.id)+'<div class="main"><div class="t">'+esc(m.name)+'</div><div class="m">'+(m.zakatSalary ? 'Deducted from salary' : paid ? 'Paid' : m.zakatDay ? 'Due by '+esc(dShort(billDue({day: m.zakatDay}, k))) : 'Not paid yet')+'</div></div>'+(paid ? '<span class="tag">Paid</span>' : '')+'</div>'; }).join('')+'<p class="note">Amounts stay private to each person.</p></div>'; }
+
+/* ---------- pockets: money given to a family member (snacks, living, gift, loan), their spending and repayments ---------- */
+const PK = {snack: 'Pocket money', living: 'Living money', gift: 'Gift', loan: 'Loan', repay: 'Loan repaid', spent: 'Spent'};
+const pkBal = id => sum(S.pocket.filter(x => x.to === id && x.kind !== 'spent' && x.kind !== 'repay'), x => x.amt) - sum(S.pocket.filter(x => x.to === id && x.kind === 'spent'), x => x.amt) - sum(S.pocket.filter(x => x.from === id && x.kind === 'repay' && !x.outside), x => x.amt);
+const loanLeft = l => Math.max(0, l.amt - sum(S.pocket.filter(x => x.kind === 'repay' && x.loan === l.id), x => x.amt));
+const loansOf = id => S.pocket.filter(x => x.kind === 'loan' && x.to === id && loanLeft(x) > 0);
+const srcName = f => f === 'home' ? 'Household pot' : mName(f);
+const givenFrom = (src, k) => sum(S.pocket.filter(x => x.from === src && !['spent','repay'].includes(x.kind) && ym(x.date) === k), x => x.amt);
+const repaidTo = (src, k) => sum(S.pocket.filter(x => x.to === src && x.kind === 'repay' && ym(x.date) === k), x => x.amt);
+function pkRow(x){ const sign = x.kind === 'spent' || x.kind === 'repay' ? '−' : '+'; const who = x.kind === 'repay' ? x.from : x.to;
+ return '<div class="row">'+av(who)+'<div class="main" data-edit-pk="'+esc(x.id)+'"><div class="t">'+esc(x.note || PK[x.kind])+'</div><div class="m">'+esc(dShort(x.date))+' · '+esc(PK[x.kind])+(x.kind === 'spent' ? '' : x.kind === 'repay' ? ' to '+esc(srcName(x.to)) : ' from '+esc(srcName(x.from)))+'</div></div><div class="amt">'+sign+rm2(x.amt)+'</div></div>'; }
+function vPockets(){ const ms = S.members; if (!ms.length) return '<div class="card">'+empty('Add your family first', 'Pockets keep track of money you give each person.', 'Add family members', 'settings')+'</div>';
+ let h = '<div class="pockets">' + ms.map(m => { const b = pkBal(m.id), ln = loansOf(m.id), owe = sum(ln, loanLeft);
+  return '<div class="card pocket"><div style="display:flex;align-items:center;gap:10px">'+av(m.id)+'<b style="font-size:17px">'+esc(m.name)+'</b></div><div class="pv">'+(b < 0 ? '−' : '')+rm2(Math.abs(b))+'</div><div class="m">in pocket'+(owe ? ' · owes '+rm2(owe) : '')+'</div><div class="pa"><button class="btn" data-give="'+esc(m.id)+'">Give</button><button class="btn ghost" data-spent="'+esc(m.id)+'">Spent</button></div></div>'; }).join('') + '</div>';
+ const loans = S.pocket.filter(x => x.kind === 'loan' && loanLeft(x) > 0);
+ if (loans.length) h += '<div class="card"><h3>Loans</h3>'+loans.map(l => '<div class="row">'+av(l.to)+'<div class="main"><div class="t">'+esc(mName(l.to))+' owes '+esc(srcName(l.from))+'</div><div class="m">'+esc(l.note || 'Loan')+' · '+rm2(l.amt)+' on '+esc(dShort(l.date))+'</div></div><div class="amt">'+rm2(loanLeft(l))+'</div><button class="btn ghost" data-repay="'+esc(l.id)+'" style="min-height:36px;padding:6px 12px">Repay</button></div>').join('')+'</div>';
+ const recent = S.pocket.slice().sort((a,b) => (b.date+b.at).localeCompare(a.date+a.at));
+ h += '<div class="card"><h3>History</h3>' + (recent.length ? recent.slice(0, 30).map(pkRow).join('') : '<div class="m" style="color:var(--muted)">Nothing yet. Tap Give to send money to someone: duit belanja for school, living money, a gift, or a loan.</div>') + '</div>';
+ return h + '<p class="note">Money given from the household pot comes off the pot that month. Money given from you comes off your own money in Me. Loan repayments come back the same way.</p>'; }
+function giveForm(to, x){ x = x || {kind: 'snack', from: meId() || 'home', to: to || '', date: today()};
+ const srcs = [['home', 'Household pot'], ...S.members.filter(m => ADULT(m)).map(m => [m.id, m.id === meId() ? 'Me ('+m.name+')' : m.name])];
+ openSheet({title: x.id ? 'Edit' : 'Give money', submit: 'Save', body:
+  field('To', '<select name="to">'+S.members.map(m => opt(m.id, m.name, x.to)).join('')+'</select>') +
+  '<div class="two"><div>'+field('From', '<select name="from">'+srcs.map(([v,l]) => opt(v, l, x.from)).join('')+'</select>')+'</div><div>'+field('Type', '<select name="kind">'+['snack','living','gift','loan'].map(k => opt(k, PK[k], x.kind)).join('')+'</select>')+'</div></div>' +
+  '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required'))+'</div><div>'+field('Date', '<input type="date" name="date" value="'+esc(x.date)+'">')+'</div></div>' +
+  field('Note (optional)', inp('note', x.note, 'placeholder="e.g. Duit belanja sekolah, minggu ini"')),
+  onDelete: x.id ? () => { const prev = strip(x); api.del('pocket', x.id); toast('Removed', () => api.set('pocket', x.id, prev)); } : null,
+  onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {to: f.to.value, from: f.from.value, kind: f.kind.value, amt, date: f.date.value || today(), note: f.note.value.trim()};
+   if (x.id) api.upd('pocket', x.id, d); else { api.add('pocket', {...d, by: meId() || '', at: new Date().toISOString(), ex: false}); toast(rm2(amt) + ' ' + (d.kind === 'loan' ? 'lent to ' : 'given to ') + mName(d.to), {icon:'heart'}); } } }); }
+function spentForm(who, x){ x = x || {kind: 'spent', to: who, date: today()};
+ openSheet({title: 'Spent from ' + mName(x.to) + '\'s pocket', submit: 'Save', body:
+  '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required'))+'</div><div>'+field('Date', '<input type="date" name="date" value="'+esc(x.date)+'">')+'</div></div>' + field('On what (optional)', inp('note', x.note, 'placeholder="e.g. Kantin, buku"')),
+  onDelete: x.id ? () => { const prev = strip(x); api.del('pocket', x.id); toast('Removed', () => api.set('pocket', x.id, prev)); } : null,
+  onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {to: x.to, from: x.to, kind: 'spent', amt, date: f.date.value || today(), note: f.note.value.trim()};
+   if (x.id) api.upd('pocket', x.id, d); else api.add('pocket', {...d, by: meId() || '', at: new Date().toISOString(), ex: false}); } }); }
+function repayForm(l, x){ x = x || {amt: loanLeft(l), date: today()};
+ openSheet({title: mName(l.to) + ' repays ' + srcName(l.from), submit: 'Save', body:
+  '<p class="note" style="margin-top:0">Loan of '+rm2(l.amt)+(l.note ? ' for '+esc(l.note) : '')+'. Still owed: '+rm2(loanLeft(l))+'.</p><div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required'))+'</div><div>'+field('Date', '<input type="date" name="date" value="'+esc(x.date)+'">')+'</div></div>' +
+  '<label class="cb"><input type="checkbox" name="frompk"> Pay from '+esc(mName(l.to))+'\'s pocket</label>',
+  onDelete: x.id ? () => { const prev = strip(x); api.del('pocket', x.id); toast('Removed', () => api.set('pocket', x.id, prev)); } : null,
+  onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {from: l.to, to: l.from, kind: 'repay', loan: l.id, amt, date: f.date.value || today(), note: 'Repaid' + (l.note ? ': ' + l.note : ''), outside: !f.frompk.checked};
+   if (x.id) api.upd('pocket', x.id, d); else { const left = loanLeft(l); api.add('pocket', {...d, by: meId() || '', at: new Date().toISOString(), ex: false}); toast(amt >= left ? 'Loan fully repaid. Alhamdulillah!' : rm2(amt) + ' repaid, ' + rm2(left - amt) + ' to go', {icon: amt >= left ? 'party' : 'ok'}); } } }); }
 
 function extraForm(e){ const k = (e && e.k) || ui.month || ym(today()); e = e || {who: meId() || '', k};
  const adults = S.members.filter(m => m.role !== 'Child');
@@ -581,8 +623,9 @@ function vChores(){ const t = today(); const list = S.chores.filter(c => ui.who 
  const sec = (title, a) => a.length ? '<div class="card"><h3>'+title+' <span class="m">'+a.length+'</span></h3>'+a.map(choreRow).join('')+'</div>' : '';
  return h + sec('Late', late) + sec('Today', now) + sec('Coming up', next) + (done.length ? '<details class="card"><summary>Finished one-off chores ('+done.length+')</summary>'+done.map(choreRow).join('')+'</details>' : ''); }
 
-function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','Budget'],['bills','Commitments'],['savings','Savings']].map(([v,l]) => '<button class="'+(ui.money===v?'on':'')+'" data-money="'+v+'">'+l+'</button>').join('')+'</div>';
+function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','Budget'],['bills','Commitments'],['savings','Savings'],['pockets','Pockets']].map(([v,l]) => '<button class="'+(ui.money===v?'on':'')+'" data-money="'+v+'">'+l+'</button>').join('')+'</div>';
  const sc = ui.scope || 'home'; const sp = spouse(); const spShared = sp && [...S.bills, ...S.goals, ...S.spend].some(x => inScope(x, sp.id));
+ if (ui.money === 'pockets') return h + vPockets();
  if (me()) h += '<div class="chips">'+[['home','Household'],['mine','Mine'], ...(spShared ? [[sp.id, sp.name + '\'s (shared)']] : [])].map(([v,l]) => '<button class="chip'+(sc===v?' on':'')+'" data-scope="'+esc(v)+'">'+esc(l)+'</button>').join('')+'</div>';
  const F = x => inScope(x, me() ? sc : 'home'); ui.scopeNew = sc === 'mine' ? 'mine' : 'home';
  if (ui.money !== 'savings') h += '<div class="mnav"><button data-mo="-1" aria-label="Previous month">‹</button><b>'+esc(mLabel(k))+'</b><button data-mo="1" aria-label="Next month">›</button></div>';
@@ -768,8 +811,12 @@ let slow = false;
 
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
-document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
+document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
  if (d.act) { e.preventDefault(); ({extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.give) return giveForm(d.give);
+ if (d.spent) return spentForm(d.spent);
+ if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
+ if (d.editPk) { const x = S.pocket.find(y => y.id === d.editPk); if (!x) return; if (x.kind === 'spent') return spentForm(x.to, x); if (x.kind === 'repay') { const l = S.pocket.find(y => y.id === x.loan); return l ? repayForm(l, x) : null; } return giveForm(x.to, x); }
  if (d.zpaid) { const zp = {...(myMoney.zakatPaid||{})}; const was = !!zp[d.zpaid]; if (was) delete zp[d.zpaid]; else zp[d.zpaid] = {d: today(), amt: zakatCalc().amt}; saveMyMoney({zakatPaid: zp}); const st = {...(me().zakatPaid||{})}; if (was) delete st[d.zpaid]; else st[d.zpaid] = true; api.upd('members', me().id, {zakatPaid: st}); if (!was) toast('Zakat for ' + mLabel(d.zpaid) + ' paid. Keep the receipt for the LHDN rebate.', {icon:'heart'}); render(); return; }
  if (d.nafpaid) { const m = member(d.nafpaid); if (m) { const np = {...(m.nafkahPaid||{})}; const was = !!np[d.k]; if (was) delete np[d.k]; else np[d.k] = today(); api.upd('members', m.id, {nafkahPaid: np}); if (!was) toast('Nafkah for ' + mLabel(d.k) + ' paid to ' + mName(m.nafkahTo) + '. Semoga berkat.', {icon:'heart'}); } return; }
  if (d.chipdone) { const m = member(d.chipdone); if (m) { const cp = {...(m.chipPaid||{})}; const was = !!cp[d.k]; if (was) delete cp[d.k]; else cp[d.k] = today(); api.upd('members', m.id, {chipPaid: cp}); if (!was) toast('Terima kasih, ' + m.name + '! Chip-in for ' + mLabel(d.k) + ' transferred', {icon:'heart'}); } return; }
@@ -809,7 +856,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.mo) { ui.month = addMonths(ui.month, +d.mo); return render(); }
 });
 document.addEventListener('submit', e => { const f = e.target.closest('[data-ladd]'); if (!f) return; e.preventDefault(); const t = f.t.value.trim(); if (!t) return; const l = byId('lists', f.dataset.ladd); api.upd('lists', l.id, {items: [...(l.items||[]), {t, done:false}]}); ui.focusList = l.id; setTimeout(() => { const nf = document.querySelector('[data-ladd="'+l.id+'"] input'); if (nf) nf.focus(); }, 30); });
-$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm()})[ui.money]()}[ui.tab];
+$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm(), pockets: () => giveForm()})[ui.money]()}[ui.tab];
  if (f) return f();
  openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button><button type="button" data-q="list">List or note</button></div>'});
  document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd'), list: () => listForm()})[b.dataset.q](); }); };
@@ -835,6 +882,9 @@ async function loadExamples(){ const t = today(), k = ym(t), ids = {};
  const y = t.slice(0,4); for (const [m,a,c,d,w] of [['Popular Bookstore',230,'lifestyle','-03-14','Ayah'],['Klinik Mediviron',180,'medself','-05-02','Ibu'],['Tadika Seri Bestari (Jan-Jun)',1800,'childcare','-06-30','Ibu'],['Decathlon',260,'sports','-08-19','Ayah'],['SSPN deposit',2000,'sspn','-09-01','Ayah'],['Unifi bill (internet)',129,'lifestyle','-10-05','Ayah']]) await api.add('tax', {merchant:m, amt:a, cat:c, date: y+d, who: ids[w], ex:true});
  if (!settings().name) await api.set('settings','home', {...strip(settings()), name: 'Rumah Kita'}); if (!myMoney.income) saveMyMoney({income: 7800});
  await api.add('lists', {title:'Balik kampung packing', kind:'check', items: LIST_TPL[2][2].split('|').map((t,i) => ({t, done: i < 3})), date: addDays(t, 12), pin:true, by: ids.Ibu, at: new Date().toISOString(), ex:true});
+ await api.add('pocket', {to: ids.Aiman, from: ids.Ayah, kind: 'snack', amt: 50, date: addDays(t, -3), note: 'Duit belanja sekolah', by: ids.Ayah, at: new Date().toISOString(), ex:true});
+ await api.add('pocket', {to: ids.Aiman, from: ids.Aiman, kind: 'spent', amt: 12, date: addDays(t, -1), note: 'Kantin', by: ids.Ibu, at: new Date().toISOString(), ex:true});
+ await api.add('pocket', {to: ids.Sara, from: 'home', kind: 'loan', amt: 120, date: addDays(t, -10), note: 'Kasut sukan', by: ids.Ibu, at: new Date().toISOString(), ex:true});
  await api.add('extras', {amt: 500, who: ids.Ayah, k, note: 'Bonus', at: new Date().toISOString(), ex:true});
  await api.add('notes', {text:'Dah masak nasi, lauk dalam peti. Panaskan je ya', from: ids.Ibu, to: ids.Ayah, at: new Date(Date.now() - 40*60000).toISOString(), color: 0, seen: [], hearts: [], ex:true});
  await api.add('notes', {text:'Jangan lupa ambil Aiman pukul 1 hari Jumaat', from: ids.Ayah, to: '', at: new Date(Date.now() - 26*3600000).toISOString(), color: 2, seen: [], hearts: [ids.Ibu], ex:true});

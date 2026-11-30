@@ -252,3 +252,7 @@ nav.tabs a.dot::after{content:"";position:absolute;top:6px;left:calc(50% + 10px)
 .flow .fl.tot{border-top:1px dashed var(--line);margin-top:2px;padding-top:8px;font-weight:700}
 .flow .fl.good b{color:var(--pandan)}.flow .fl.bad b{color:var(--chili)}
 .flow .fl.ex{cursor:pointer;color:var(--pandan)}.flow .fl.ex b{color:var(--pandan)}
+.pockets{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:14px}
+.pockets .card{margin-bottom:0}
+.pocket .pv{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:8px;font-variant-numeric:tabular-nums}
+.pocket .pa{display:flex;gap:8px;margin-top:10px}.pocket .pa .btn{flex:1;min-height:38px;padding:6px 10px;font-size:14px}
