@@ -1,5 +1,5 @@
 // Offline support: the app files are cached on the phone. Household data syncs through Firestore's own offline cache.
-const V = 'rumah-v7';
+const V = 'rumah-v8';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.svg', './icons/favicon-32.png', './favicon.ico'];
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const CDN = [FB + 'firebase-app.js', FB + 'firebase-auth.js', FB + 'firebase-firestore.js'];
@@ -24,4 +24,10 @@ self.addEventListener('fetch', e => {
     // Libraries and fonts never change at a fixed version: cache first.
     e.respondWith(caches.match(req).then(r => r || fetch(req).then(res => { if (res.ok || res.type === 'opaque') { const cp = res.clone(); caches.open(V).then(c => c.put(req, cp)); } return res; })));
   }
+});
+
+// Tapping a notification opens the app on the Chores tab.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => { const c = cs[0]; if (c) { c.navigate('./#chores').catch(() => {}); return c.focus(); } return self.clients.openWindow('./#chores'); }));
 });
