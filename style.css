@@ -256,3 +256,5 @@ nav.tabs a.dot::after{content:"";position:absolute;top:6px;left:calc(50% + 10px)
 .pockets .card{margin-bottom:0}
 .pocket .pv{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:8px;font-variant-numeric:tabular-nums}
 .pocket .pa{display:flex;gap:8px;margin-top:10px}.pocket .pa .btn{flex:1;min-height:38px;padding:6px 10px;font-size:14px}
+/* iOS home-screen app: newer iOS blurs a band below the status bar, so start the header lower there */
+@supports (-webkit-touch-callout: none){@media (display-mode: standalone){.top{padding-top:calc(env(safe-area-inset-top,0px) + 46px)}}}
