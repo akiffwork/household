@@ -192,3 +192,9 @@ nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);bo
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes tin{from{transform:translateY(16px) rotate(-1.5deg);opacity:0}}
 @media(prefers-reduced-motion:reduce){.toast.in{animation:none}.toast.busy .ic svg{animation:none}}
+.toast.heart .ic{background:color-mix(in srgb,var(--pandan) 16%,transparent);color:var(--pandan)}
+.toast.party{background:color-mix(in srgb,var(--card) 70%,var(--mango))}
+.toast.party .ic{background:var(--mango);color:#fff;animation:pop .6s cubic-bezier(.2,1.6,.4,1) .1s both}
+.toast.party .msg{font-weight:700}
+@keyframes pop{from{transform:scale(.2) rotate(-40deg)}}
+@media(prefers-reduced-motion:reduce){.toast.party .ic{animation:none}}

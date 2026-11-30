@@ -81,7 +81,7 @@ function av(id, size){ const m = member(id); if (!m) return '<span class="av" st
 const mName = id => (member(id) || {}).name || 'Anyone';
 
 /* ---------- toast with undo ---------- */
-const TICON = {ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', err:'<path d="M12 7v6M12 17h.01"/><circle cx="12" cy="12" r="9"/>', info:'<path d="M12 11v6M12 7h.01"/><circle cx="12" cy="12" r="9"/>', busy:'<path d="M12 3a9 9 0 1 0 9 9"/>'};
+const TICON = {ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', err:'<path d="M12 7v6M12 17h.01"/><circle cx="12" cy="12" r="9"/>', info:'<path d="M12 11v6M12 7h.01"/><circle cx="12" cy="12" r="9"/>', busy:'<path d="M12 3a9 9 0 1 0 9 9"/>', heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', party:'<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>'};
 const ERR_RE = /^(Could not|Not saved|Not allowed|Storage is full|Lost connection|No internet|Allow the|Sign-in is blocked|Drive permission|Google Drive did not|Choose the Drive|That |Use a photo)/;
 // toast(msg, undoFn) or toast(msg, {undo, action:{label, fn}, icon:'ok'|'err'|'info'|'busy', ms}). Returns {update, close}.
 // Tap to keep it open, swipe sideways to dismiss. Several stack.
@@ -136,7 +136,14 @@ function completeChore(c){
  const prev = strip(c); const by = c.who || ''; const done = [...(c.done||[]), {d: today(), by}].slice(-40);
  if (c.freq === 'once') api.upd('chores', c.id, {doneAt: today(), done});
  else { let who = c.who; if (c.rotate && S.members.length) { const i = S.members.findIndex(m => m.id === c.who); who = S.members[(i+1) % S.members.length].id; } api.upd('chores', c.id, {due: nextDue(c.due || today(), c.freq), done, who}); }
- toast((member(by) ? member(by).name + ' did ' : 'Done: ') + c.title, () => api.set('chores', c.id, prev));
+ const undo = () => api.set('chores', c.id, prev);
+ // Kind words: a thank-you for every chore, and a bigger one when today's list is cleared.
+ const t = today(); const left = S.chores.filter(x => x.id !== c.id && choreOpen(x) && (x.due || t) <= t).length;
+ const name = member(by) ? member(by).name : ''; const pick = a => a[Math.floor(Math.random() * a.length)];
+ if (!left) { const doneToday = S.chores.reduce((n, x) => n + (x.done || []).filter(e => e.d === t).length, 0) + 1;
+  return toast(pick(['All done for today! Terima kasih, everyone. Rest well.', 'Today\'s list is clear. Thank you for looking after the home together.', 'Every chore done today. Well done, team. Time for teh tarik.']) + (doneToday > 1 ? ' (' + doneToday + ' jobs today)' : ''), {undo, icon: 'party', ms: 9000}); }
+ const who = name ? name : 'you';
+ toast(pick(['Terima kasih, ' + who + '! ' + c.title + ' is done.', 'Thank you, ' + who + '. One less thing today.', 'Nice work, ' + who + '! ' + left + ' more to go today.', 'Done and dusted. Thanks, ' + who + '!', 'Rajinnya, ' + who + '! ' + c.title + ' done.']), {undo, icon: 'heart'});
 }
 
 function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; if (!S.cats.length) { catsForm(); toast('Add a budget category first'); return; } openSheet({title: x.id ? 'Edit spending' : 'Add spending', submit:'Save', body:
@@ -338,7 +345,7 @@ function vHome(){ const k = ym(today()); const t = today();
  let h = '';
  if (!S.members.length) h += '<div class="card"><h3>Set up your household</h3><p class="note" style="margin:0 0 12px">Add who lives here so chores and receipts can be assigned. Or fill the app with example data to look around first.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="settings">Add family members</button><button class="btn ghost" data-act="examples">Show example data</button></div></div>';
  h += '<div class="homegrid"><div>';
- h += '<div class="card"><h3>Chores today <a href="#chores">All chores</a></h3>' + (due.length ? due.map(choreRow).join('') : '<div class="m" style="color:var(--muted)">Nothing due today.' + (S.chores.length ? '' : ' <button class="link" data-act="chore">Add a chore</button>') + '</div>') + (soon.length ? '<details style="margin-top:6px"><summary>Next 2 days ('+soon.length+')</summary>'+soon.map(choreRow).join('')+'</details>' : '') + '</div>';
+ h += '<div class="card"><h3>Chores today <a href="#chores">All chores</a></h3>' + (due.length ? due.map(choreRow).join('') : S.chores.some(c => (c.done||[]).some(e => e.d === t)) ? '<div class="m" style="color:var(--pandan);font-weight:700">All done for today. Terima kasih, everyone!</div>' : '<div class="m" style="color:var(--muted)">Nothing due today.' + (S.chores.length ? '' : ' <button class="link" data-act="chore">Add a chore</button>') + '</div>') + (soon.length ? '<details style="margin-top:6px"><summary>Next 2 days ('+soon.length+')</summary>'+soon.map(choreRow).join('')+'</details>' : '') + '</div>';
  h += '<div class="card"><h3>Shopping list <a href="#groceries">Open</a></h3>' + (need.length ? '<div style="font-size:15px">'+need.slice(0,8).map(g => '<span class="tag '+(g.st==='low'?'soon':'')+'" style="display:inline-block;margin:0 6px 6px 0;font-size:13px">'+esc(g.name)+'</span>').join('')+(need.length > 8 ? '<span class="m"> and '+(need.length-8)+' more</span>' : '')+'</div>' : '<div class="m" style="color:var(--muted)">Nothing to buy.</div>') + '</div>';
  h += '</div><div>';
  h += '<div class="card"><h3>Bill reminders <a href="#money" data-money="bills">All</a></h3>' + (upcoming.length ? upcoming.map(([b,kk]) => billRow(b,kk)).join('') : '<div class="m" style="color:var(--muted)">Nothing to pay right now. Each bill shows up here a few days before it is due.</div>') + '</div>';
