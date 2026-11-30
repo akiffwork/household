@@ -2,11 +2,11 @@ import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket'];
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket','rewards','redeems'];
 const S = {}; COLS.forEach(c => S[c] = []);
 const mem = {};
 let db = null, mode = 'loading', loaded = false;
-const ui = { tab: 'home', money: 'budget', month: null, who: 'all', year: null, plan: 'calendar', calMonth: null, day: null, week: 0 };
+const ui = { tab: 'home', money: 'budget', month: null, who: 'all', year: null, plan: 'calendar', chore: 'list', doneRange: 'today', calMonth: null, day: null, week: 0 };
 const MEALS = [['b','Breakfast'],['l','Lunch'],['d','Dinner']];
 // Starter dish ideas (Malaysian home cooking). ingredients feed the grocery list.
 const STARTER = [
@@ -169,7 +169,7 @@ function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; ope
  onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked}; if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } }); }
 
 function completeChore(c){
- const prev = strip(c); const by = c.who || meId(); const done = [...(c.done||[]), {d: today(), by}].slice(-40);
+ const prev = strip(c); const by = c.who || meId(); const done = [...(c.done||[]), {d: today(), by, p: Number(c.pts)||0}].slice(-1000);
  if (c.freq === 'once') api.upd('chores', c.id, {doneAt: today(), done});
  else { let who = c.who; if (c.rotate && S.members.length) { const i = S.members.findIndex(m => m.id === c.who); who = S.members[(i+1) % S.members.length].id; } api.upd('chores', c.id, {due: nextDue(c.due || today(), c.freq), done, who}); }
  const undo = () => api.set('chores', c.id, prev);
@@ -630,9 +630,54 @@ async function registerPush(){ if (pushDone || !vapidKey || !fs || !user || !meI
  catch(e) { pushDone = false; console.warn('push', e); } }
 async function askNotify(){ if (!('Notification' in window)) return toast('This browser can\'t show notifications. On iPhone, add the app to your Home Screen first.', {icon:'err'}); const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications are on for this phone.' : 'Notifications are off. You can allow them in your browser settings.', {icon: p === 'granted' ? 'ok' : 'info'}); closeSheet(); if (p === 'granted') registerPush(); }
 
-function vChores(){ const t = today(); const list = S.chores.filter(c => ui.who === 'all' || c.who === ui.who || (ui.who === '' && !c.who));
+function vChores(){ return '<div class="seg">'+[['list','Chores'],['done','Done'],['rewards','Rewards']].map(([v,l]) => '<button class="'+(ui.chore===v?'on':'')+'" data-chore-seg="'+v+'">'+l+'</button>').join('')+'</div>' + (ui.chore === 'done' ? vDone() : ui.chore === 'rewards' ? vRewards() : vChoreList()); }
+/* ---------- done list and rewards ---------- */
+const ePts = (e, c) => e.p != null ? Number(e.p) || 0 : Number(c.pts) || 0;
+const monOf = t => addDays(t, -((pd(t).getDay()+6)%7));
+const doneLog = from => { const out = []; S.chores.forEach(c => (c.done||[]).forEach((e, i) => { if (e.d >= from) out.push({c, e, i}); })); return out.sort((a, b) => b.e.d.localeCompare(a.e.d) || a.c.title.localeCompare(b.c.title)); };
+const earned = id => S.chores.reduce((n, c) => n + (c.done||[]).filter(e => (e.by||'') === id).reduce((s, e) => s + ePts(e, c), 0), 0);
+const spentPts = id => sum(S.redeems.filter(r => r.who === id), r => r.cost);
+const ptsLeft = id => earned(id) - spentPts(id);
+const ptsTxt = n => n + ' pt' + (n == 1 ? '' : 's');
+function vDone(){ const t = today(), from = ui.doneRange === 'week' ? monOf(t) : t;
+ const log = doneLog(from).filter(x => ui.who === 'all' || (x.e.by||'') === ui.who);
+ const openToday = S.chores.filter(c => choreOpen(c) && (c.due||t) <= t && (ui.who === 'all' || c.who === ui.who));
+ let h = '<div class="chips">'+[['today','Today'],['week','This week']].map(([v,l]) => '<button class="chip'+(ui.doneRange===v?' on':'')+'" data-done-range="'+v+'">'+l+'</button>').join('')+'</div>';
+ h += '<div class="chips"><button class="chip'+(ui.who==='all'?' on':'')+'" data-who="all">Everyone</button>'+S.members.map(m => '<button class="chip'+(ui.who===m.id?' on':'')+'" data-who="'+esc(m.id)+'">'+av(m.id)+esc(m.name)+'</button>').join('')+'</div>';
+ h += '<div class="stats"><div class="stat"><div class="l">Done '+(ui.doneRange === 'week' ? 'this week' : 'today')+'</div><div class="v">'+log.length+'</div></div><div class="stat"><div class="l">Points earned</div><div class="v">'+sum(log, x => ePts(x.e, x.c))+'</div></div><div class="stat"><div class="l">Still to do today</div><div class="v">'+openToday.length+'</div></div></div>';
+ if (!log.length) h += '<div class="card"><div class="m" style="color:var(--muted)">Nothing ticked off '+(ui.doneRange === 'week' ? 'since Monday' : 'today')+' yet.</div></div>';
+ else { const days = [...new Set(log.map(x => x.e.d))];
+  h += days.map(d => { const rows = log.filter(x => x.e.d === d);
+   return '<div class="card"><h3>'+(d === t ? 'Today' : d === addDays(t,-1) ? 'Yesterday' : esc(dShort(d)))+' <span class="m">'+rows.length+' done</span></h3>'+rows.map(({c, e, i}) => '<div class="row">'+av(e.by)+'<div class="main"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(e.by ? mName(e.by) : 'Someone')+(ePts(e, c) ? ' · +'+ptsTxt(ePts(e, c)) : '')+'</div></div><button class="chk on" data-undo-done="'+esc(c.id)+'" data-i="'+i+'" aria-label="Not done after all">'+CHECK+'</button></div>').join('')+'</div>'; }).join(''); }
+ if (openToday.length) h += '<div class="card"><h3>Not done yet <span class="m">'+openToday.length+'</span></h3>'+sortChores(openToday).map(choreRow).join('')+'</div>';
+ return h; }
+function vRewards(){ const pend = S.redeems.filter(r => !r.given).sort((a, b) => (a.at||'').localeCompare(b.at||'')), given = S.redeems.filter(r => r.given).sort((a, b) => (b.givenAt||b.at||'').localeCompare(a.givenAt||a.at||''));
+ let h = '';
+ if (S.members.length) h += '<div class="card"><h3>Points to spend</h3><div class="board">'+S.members.map(m => '<div>'+av(m.id)+'<div><div class="v">'+ptsLeft(m.id)+'</div><div class="m">'+esc(m.name)+'</div></div></div>').join('')+'</div><p class="note" style="margin-bottom:0">Every ticked chore adds its points. Redeeming a reward takes them off.</p></div>';
+ if (pend.length) h += '<div class="card"><h3>Waiting to be given <span class="m">'+pend.length+'</span></h3>'+pend.map(r => '<div class="row">'+av(r.who)+'<div class="main"><div class="t">'+esc(r.title)+'</div><div class="m">'+esc(mName(r.who))+' · '+ptsTxt(r.cost)+' · asked '+esc(dShort(r.at))+'</div></div><button class="btn ghost" data-red-cancel="'+esc(r.id)+'">Cancel</button><button class="chk" data-red-given="'+esc(r.id)+'" aria-label="Mark given">'+CHECK+'</button></div>').join('')+'</div>';
+ const rw = S.rewards.slice().sort((a, b) => (Number(a.cost)||0) - (Number(b.cost)||0));
+ h += '<div class="card"><h3>Rewards <button class="link" data-act="reward">Add</button></h3>' + (rw.length ? rw.map(r => { const can = S.members.some(m => ptsLeft(m.id) >= (Number(r.cost)||0));
+  return '<div class="row"><div class="main" data-edit-reward="'+esc(r.id)+'"><div class="t">'+esc(r.title)+'</div><div class="m">'+ptsTxt(Number(r.cost)||0)+(r.note ? ' · '+esc(r.note) : '')+'</div></div><button class="btn'+(can?'':' ghost')+'" data-redeem="'+esc(r.id)+'">Redeem</button></div>'; }).join('') : empty('No rewards yet', 'Add treats the family can earn with chore points, like extra screen time, ice cream, or choosing the weekend outing.', 'Add a reward', 'reward')) + '</div>';
+ if (given.length) h += '<details class="card"><summary>Given ('+given.length+')</summary>'+given.slice(0, 40).map(r => '<div class="row">'+av(r.who)+'<div class="main"><div class="t">'+esc(r.title)+'</div><div class="m">'+esc(mName(r.who))+' · '+ptsTxt(r.cost)+' · given '+esc(dShort(r.givenAt||r.at))+'</div></div><button class="chk on" data-red-ungive="'+esc(r.id)+'" aria-label="Not given yet">'+CHECK+'</button></div>').join('')+'</details>';
+ return h; }
+function rewardForm(r){ r = r || {cost: 10};
+ openSheet({title: r.id ? 'Edit reward' : 'New reward', submit: 'Save', body:
+  field('Reward', inp('title', r.title, 'placeholder="e.g. 30 min extra screen time" required')) +
+  '<div class="two"><div>'+field('Costs (points)', inp('cost', r.cost, 'type="number" min="1" max="10000" inputmode="numeric"'))+'</div><div>'+field('Note', inp('note', r.note, 'placeholder="optional"'))+'</div></div>',
+  onDelete: r.id ? () => { const prev = strip(r); api.del('rewards', r.id); toast('Reward deleted', () => api.set('rewards', r.id, prev)); } : null,
+  onSubmit: f => { const title = f.title.value.trim(), cost = Math.round(num(f.cost.value)); if (!title) { f.title.focus(); return false; } if (!(cost > 0)) { f.cost.focus(); return false; } const d = {title, cost, note: f.note.value.trim()}; if (r.id) api.upd('rewards', r.id, d); else api.add('rewards', {...d, by: meId()}); } }); }
+function redeemForm(r){ const cost = Number(r.cost)||0; const ms = S.members.slice().sort((a, b) => ptsLeft(b.id) - ptsLeft(a.id));
+ if (!ms.length) return toast('Add family members first.', {icon: 'info'});
+ const first = ms.find(m => ptsLeft(m.id) >= cost);
+ if (!first) return toast('Nobody has '+ptsTxt(cost)+' yet. Most is '+ptsTxt(Math.max(0, ptsLeft(ms[0].id)))+' ('+ms[0].name+').', {icon: 'info'});
+ openSheet({title: 'Redeem: ' + r.title, submit: 'Redeem', body:
+  '<p class="note" style="margin-top:0">Costs '+ptsTxt(cost)+'.</p>' + field('Who is redeeming', '<select name="who">'+ms.map(m => '<option value="'+esc(m.id)+'"'+(first && m.id === first.id ? ' selected' : '')+(ptsLeft(m.id) < cost ? ' disabled' : '')+'>'+esc(m.name)+' ('+ptsTxt(ptsLeft(m.id))+(ptsLeft(m.id) < cost ? ', not enough' : '')+')</option>').join('')+'</select>'),
+  onSubmit: f => { const who = f.who.value, m = member(who); if (!m || ptsLeft(who) < cost) { toast('Not enough points yet.', {icon: 'info'}); return false; }
+   const left = ptsLeft(who) - cost; const d = {reward: r.id, title: r.title, cost, who, by: meId() || '', at: today(), given: false}; const id = rid(); api.set('redeems', id, d);
+   toast(m.name + ' redeemed ' + r.title + '. ' + ptsTxt(left) + ' left.', {icon: 'party', undo: () => api.del('redeems', id), ms: 7000}); } }); }
+function vChoreList(){ const t = today(); const list = S.chores.filter(c => ui.who === 'all' || c.who === ui.who || (ui.who === '' && !c.who));
  const late = sortChores(list.filter(c => choreOpen(c) && c.due < t)), now = list.filter(c => choreOpen(c) && c.due === t), next = sortChores(list.filter(c => choreOpen(c) && c.due > t)), done = list.filter(c => !choreOpen(c));
- const mon = addDays(t, -((pd(t).getDay()+6)%7)); const pts = {}; S.chores.forEach(c => (c.done||[]).forEach(e => { if (e.d >= mon) pts[e.by||''] = (pts[e.by||''] || 0) + (Number(c.pts)||0); }));
+ const mon = addDays(t, -((pd(t).getDay()+6)%7)); const pts = {}; S.chores.forEach(c => (c.done||[]).forEach(e => { if (e.d >= mon) pts[e.by||''] = (pts[e.by||''] || 0) + ePts(e, c); }));
  let h = '<div class="chips"><button class="chip'+(ui.who==='all'?' on':'')+'" data-who="all">Everyone</button>'+S.members.map(m => '<button class="chip'+(ui.who===m.id?' on':'')+'" data-who="'+esc(m.id)+'">'+av(m.id)+esc(m.name)+'</button>').join('')+'</div>';
  if (S.members.length) h += '<div class="card"><h3>Points this week <span class="m">since Monday</span></h3><div class="board">'+S.members.map(m => '<div>'+av(m.id)+'<div><div class="v">'+(pts[m.id]||0)+'</div><div class="m">'+esc(m.name)+'</div></div></div>').join('')+'</div></div>';
  if (!list.length) return h + '<div class="card">'+empty('No chores yet', 'Add jobs like washing dishes or taking out the rubbish, give them to someone, and choose how often they repeat.', 'Add a chore', 'chore')+'</div>';
@@ -827,8 +872,8 @@ let slow = false;
 
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
-document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
+ if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -855,6 +900,14 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.day) { ui.day = d.day; if (ym(d.day) !== ui.calMonth) ui.calMonth = ym(d.day); return render(); }
  if (d.cm) { ui.calMonth = addMonths(ui.calMonth, +d.cm); return render(); }
  if (d.wk) { ui.week += +d.wk; return render(); }
+ if (d.choreSeg) { ui.chore = d.choreSeg; return render(); }
+ if (d.doneRange) { ui.doneRange = d.doneRange; return render(); }
+ if (d.undoDone) { const c = byId('chores', d.undoDone); if (!c) return; const prev = strip(c); const done = (c.done||[]).filter((_, i) => i !== Number(d.i)); const u = {done}; if (c.freq === 'once') u.doneAt = null; api.upd('chores', c.id, u); return toast('Marked not done', {undo: () => api.set('chores', c.id, prev)}); }
+ if (d.editReward) return rewardForm(byId('rewards', d.editReward));
+ if (d.redeem) return redeemForm(byId('rewards', d.redeem));
+ if (d.redGiven) { const r = byId('redeems', d.redGiven); api.upd('redeems', r.id, {given: true, givenAt: today(), givenBy: meId() || ''}); return toast(r.title + ' given to ' + mName(r.who) + '. Enjoy!', {icon: 'ok', undo: () => api.upd('redeems', r.id, {given: false})}); }
+ if (d.redUngive) return api.upd('redeems', d.redUngive, {given: false});
+ if (d.redCancel) { const r = byId('redeems', d.redCancel); const prev = strip(r); api.del('redeems', r.id); return toast('Cancelled. ' + ptsTxt(r.cost) + ' back to ' + mName(r.who) + '.', {undo: () => api.set('redeems', r.id, prev)}); }
  if (d.done) return completeChore(byId('chores', d.done));
  if (d.undone) { const c = byId('chores', d.undone); return api.upd('chores', c.id, {doneAt: null}); }
  if (d.editChore) return choreForm(byId('chores', d.editChore));
@@ -872,7 +925,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.mo) { ui.month = addMonths(ui.month, +d.mo); return render(); }
 });
 document.addEventListener('submit', e => { const f = e.target.closest('[data-ladd]'); if (!f) return; e.preventDefault(); const t = f.t.value.trim(); if (!t) return; const l = byId('lists', f.dataset.ladd); api.upd('lists', l.id, {items: [...(l.items||[]), {t, done:false}]}); ui.focusList = l.id; setTimeout(() => { const nf = document.querySelector('[data-ladd="'+l.id+'"] input'); if (nf) nf.focus(); }, 30); });
-$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm(), pockets: () => giveForm()})[ui.money]()}[ui.tab];
+$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => ui.chore === 'rewards' ? rewardForm() : choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm(), pockets: () => giveForm()})[ui.money]()}[ui.tab];
  if (f) return f();
  openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button><button type="button" data-q="list">List or note</button></div>'});
  document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd'), list: () => listForm()})[b.dataset.q](); }); };
@@ -888,6 +941,7 @@ async function loadExamples(){ const t = today(), k = ym(t), ids = {};
  for (const [o,b,l,dn] of [[0,'Nasi lemak','Sup ayam & sayur','Ikan bakar & air asam'],[1,'Roti canai & dhal','','Ayam masak merah'],[2,'','Nasi goreng kampung','Kari ayam']]) { const doc = {ex:true}; if (b) doc.b = b; if (l) doc.l = l; if (dn) doc.d = dn; if (!S.meals.find(x => x.id === addDays(t,o))) await api.set('meals', addDays(t,o), doc); }
  const ch = [['Wash the dishes after dinner','daily',0,'Aiman',1,true],['Take out the rubbish','weekly',0,'Ayah',1,false],['Fold and put away laundry','weekly',1,'Ibu',2,false],['Water the plants','daily',-1,'Sara',1,false],['Clean the bathroom','weekly',3,'Ayah',3,false],['Tidy toys before bed','daily',0,'Sara',1,false],['Pay school PIBG fee','once',4,'Ibu',0,false]];
  for (const [title,freq,o,w,pts,rot] of ch) await api.add('chores', {title, freq, due: addDays(t,o), who: ids[w], by: title === 'Clean the bathroom' ? ids.Ibu : w === 'Ibu' || w === 'Ayah' ? ids[w] : ids.Ibu, newFor: title === 'Clean the bathroom' ? ids.Ayah : '', pts, rotate: rot, done: [{d: addDays(t,-1), by: ids[w]}], ex:true});
+ for (const [title,cost,note] of [['Choose the movie on Friday',5,''],['Ice cream from the shop',8,''],['30 min extra screen time',10,'Weekends only'],['Pick the weekend outing',25,'']]) await api.add('rewards', {title, cost, note, ex:true});
  const cats = {}; for (const [i,[n,l]] of TYPICAL.entries()) { const id = rid(); cats[n] = id; await api.set('cats', id, {name:n, limit:l, order:i, ex:true}); }
  for (const [a,c,n,o] of [[286.4,'Groceries',"Lotus's weekly shop",-2],[64.5,'Eating out','Nasi kandar Sunday',-3],[120,'Petrol & tolls','RON95 full tank',-4],[48,'Kids & school','Buku latihan',-6],[312.8,'Groceries','Mydin monthly stock up',-9],[35,'Health','Panadol and vitamins',-10]]) await api.add('spend', {amt:a, cat:cats[c], note:n, date: addDays(t,o) < k+'-01' ? k+'-01' : addDays(t,o), who: ids.Ibu, ex:true});
  for (const [n,a,d,kind,ends] of [['Home loan (Maybank)',2150,5,'Loan','2049-06'],['Car loan (Myvi)',780,10,'Loan','2028-03'],['TNB electricity',190,15,'Bill',''],['Air Selangor',42,20,'Bill',''],['Unifi fibre',129,1,'Bill',''],['Family takaful',320,25,'Insurance',''],['Netflix',55,12,'Subscription','']]) await api.add('bills', {name:n, amt:a, day:d, kind, ends, who: ids.Ayah, scope: n.startsWith('Car') ? 'mine' : 'home', owner: n.startsWith('Car') ? ids.Ayah : '', priv: n.startsWith('Car'), paid: d < new Date().getDate() - 2 ? {[k]: t} : {}, ex:true});
