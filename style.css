@@ -202,3 +202,10 @@ nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);bo
 .vsw button{border:0;background:none;color:var(--onHead);font-weight:700;font-size:14px;border-radius:999px;padding:6px 16px;min-height:34px;opacity:.85}
 .vsw button.on{background:var(--onHead);color:var(--pandanDeep);opacity:1;box-shadow:0 2px 0 rgba(0,0,0,.12)}
 .banner .chip{min-height:36px;padding:6px 12px}
+.attach{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.attach .att{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:14px;padding:10px 14px;min-height:44px;cursor:pointer}
+.panel .attach label{margin:0}
+.thumb.big{width:64px;height:64px;padding:0;cursor:pointer}
+.clip{display:inline-flex;vertical-align:-3px;margin-right:4px;color:var(--pandan)}
+.clip svg{width:14px;height:14px}
+body:has(#sheet:not([hidden])) #toasts{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 12px);flex-direction:column}

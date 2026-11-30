@@ -179,9 +179,11 @@ function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; 
  '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required placeholder="0.00"'))+'</div><div>'+field('Date', inp('date', x.date, 'type="date"'))+'</div></div>' +
  field('Category', '<select name="cat">'+S.cats.map(c => opt(c.id, c.name, x.cat)).join('')+'</select>') +
  field('What for', inp('note', x.note, 'placeholder="e.g. Lotus\'s weekly shop" autocomplete="off"')) +
- field('Paid by', '<select name="who">'+memberOpts(x.who || meId(),'Not set')+'</select>') + scopeFields(x),
- onDelete: x.id ? () => { const prev = strip(x); api.del('spend', x.id); toast('Removed', () => api.set('spend', x.id, prev)); } : null,
- onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, note: f.note.value.trim(), who: f.who.value, ...scopeData(f, x)}; saveItem('spend', x, d); } }); wireScope(); }
+ field('Paid by', '<select name="who">'+memberOpts(x.who || meId(),'Not set')+'</select>') + scopeFields(x) + attachField(x.file),
+ onDelete: x.id ? () => { const prev = strip(x); api.del('spend', x.id); toast('Removed', {undo: () => api.set('spend', x.id, prev), ms: 6000}); setTimeout(() => { if (!byId('spend', x.id)) delFile(x.file); }, 6500); } : null,
+ onSubmit: async f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, note: f.note.value.trim(), who: f.who.value, ...scopeData(f, x)};
+  try { const nf = await getAtt(f, d.priv); if (nf !== undefined) d.file = nf; else if (x.file && !!x.file.priv !== !!d.priv) d.file = x.file; } catch(e) { $('#attMsg').textContent = attachErr(e); return false; }
+  saveItem('spend', x, d); } }); wireScope(); const getAtt = wireAttach(x.file); }
 
 function catsForm(){ const rows = S.cats.map(c => '<div class="two" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)"><input name="n_'+esc(c.id)+'" value="'+esc(c.name)+'" aria-label="Category name"><input name="l_'+esc(c.id)+'" value="'+esc(c.limit)+'" inputmode="decimal" aria-label="Monthly limit"></div>').join('<div style="height:8px"></div>');
  openSheet({title:'Budget categories', submit:'Save', body:
@@ -192,14 +194,16 @@ function catsForm(){ const rows = S.cats.map(c => '<div class="two" style="grid-
 }
 const TYPICAL = [['Groceries',1200],['Eating out',500],['Petrol & tolls',450],['Utilities top-ups',150],['Kids & school',400],['Health',200],['Personal & clothes',300],['Other',300]];
 
-function billForm(b){ b = b || {kind:'Bill', day: 1}; openSheet({title: b.id ? 'Edit commitment' : 'New commitment', submit:'Save', body:
+function billForm(b, mk){ b = b || {kind:'Bill', day: 1}; const k = mk || (ui.tab === 'money' ? ui.month : ym(today())); const rf = (b.rcpt || {})[k]; openSheet({title: b.id ? 'Edit commitment' : 'New commitment', submit:'Save', body:
  field('Name', inp('name', b.name, 'required placeholder="e.g. TNB electricity, car loan" autocomplete="off"')) +
  '<div class="two"><div>'+field('Monthly amount (RM)', inp('amt', b.amt, 'inputmode="decimal" placeholder="0.00"'))+'</div><div>'+field('Due day of month', inp('day', b.day, 'type="number" min="1" max="31" inputmode="numeric"'))+'</div></div>' +
  '<div class="two"><div>'+field('Type', '<select name="kind">'+KINDS.map(k => opt(k,k,b.kind)).join('')+'</select>')+'</div><div>'+field('Last payment (optional)', inp('ends', b.ends, 'type="month"'))+'</div></div>' +
  '<div class="two"><div>'+field('Who pays', '<select name="who">'+memberOpts(b.who,'Not set')+'</select>')+'</div><div>'+field('Remind me', '<select name="remind">'+[[0,'On the day'],[1,'1 day before'],[3,'3 days before'],[5,'5 days before'],[7,'1 week before']].map(([v,l]) => opt(v,l,b.remind ?? 3)).join('')+'</select>')+'</div></div>' +
- scopeFields(b) + '<p class="note">Household commitments are paid from the pot you both chip into. For loans, set the last payment month to see how many months are left.</p>',
+ scopeFields(b) + attachField(rf, 'Receipt for ' + mLabel(k) + ' (optional)') + '<p class="note">Household commitments are paid from the pot you both chip into. For loans, set the last payment month to see how many months are left.</p>',
  onDelete: b.id ? () => { const prev = strip(b); api.del('bills', b.id); toast('Removed', () => api.set('bills', b.id, prev)); } : null,
- onSubmit: f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, amt: num(f.amt.value), day: Math.min(31, Math.max(1, parseInt(f.day.value)||1)), kind: f.kind.value, ends: f.ends.value, who: f.who.value, remind: +f.remind.value, ...scopeData(f, b)}; saveItem('bills', b, b.id ? d : {...d, paid:{}}); } }); wireScope(); }
+ onSubmit: async f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, amt: num(f.amt.value), day: Math.min(31, Math.max(1, parseInt(f.day.value)||1)), kind: f.kind.value, ends: f.ends.value, who: f.who.value, remind: +f.remind.value, ...scopeData(f, b)}; let nf; try { nf = await getAtt(f, d.priv); } catch(e) { $('#attMsg').textContent = attachErr(e); return false; }
+  if (nf !== undefined) { const r = {...(b.rcpt || {})}; if (nf) r[k] = nf; else delete r[k]; d.rcpt = r; if (nf && !(b.paid || {})[k]) d.paid = {...(b.paid || {}), [k]: today()}; }
+  saveItem('bills', b, b.id ? d : {paid:{}, ...d}); if (nf) toast('Receipt saved' + (!(b.paid || {})[k] ? ' and marked paid for ' + mLabel(k) : '')); } }); wireScope(); const getAtt = wireAttach(rf); }
 
 function goalForm(g){ g = g || {saved:0}; openSheet({title: g.id ? 'Edit goal' : 'New savings goal', submit:'Save', body:
  field('Saving for', inp('name', g.name, 'required placeholder="e.g. Emergency fund, Raya, Umrah" autocomplete="off"')) +
@@ -230,22 +234,41 @@ async function prepFile(file){ const type = file.type || (/\.pdf$/i.test(file.na
  if (!type.startsWith('image/')) throw {code:'unsupported_type'};
  const img = await loadImg(file); let blob = await shrink(img, 2000, .82); if (blob.size > MAXB) blob = await shrink(img, 1400, .7);
  return {blob, type: 'image/jpeg', thumb: await dataUrl(await shrink(img, 160, .7))}; }
-async function putFile(blob, type, name, thumb){ const id = rid();
+async function putFile(blob, type, name, thumb, priv){ const id = rid(); const FD = (i) => priv ? DP('files', i) : D('files', i);
  if (!fs) { demoFiles.set(id, blob); return {id, type, name, n: 0, thumb}; }
  const b64 = (await dataUrl(blob)).split(',')[1]; const n = Math.ceil(b64.length / CH); const b = FB.writeBatch(fs);
- for (let i = 0; i < n; i++) b.set(D('files', id + '_' + i), {d: b64.slice(i*CH, (i+1)*CH), i, n});
- guard(b.commit()); fileUrls.set(id, URL.createObjectURL(blob)); return {id, type, name, n, thumb}; }
+ for (let i = 0; i < n; i++) b.set(FD(id + '_' + i), {d: b64.slice(i*CH, (i+1)*CH), i, n});
+ guard(b.commit()); fileUrls.set(id, URL.createObjectURL(blob)); return {id, type, name, n, thumb, ...(priv ? {priv: true} : {})}; }
 async function getFileUrl(f){ if (!f || !f.id) return ''; if (fileUrls.has(f.id)) return fileUrls.get(f.id);
  let blob = demoFiles.get(f.id);
- if (!blob && fs) { const parts = []; for (let i = 0; i < (f.n||0); i++) { const s = await FB.getDoc(D('files', f.id + '_' + i)); if (!s.exists()) throw {code:'missing'}; parts.push(s.data().d); }
+ if (!blob && fs) { const parts = []; for (let i = 0; i < (f.n||0); i++) { const s = await FB.getDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i)); if (!s.exists()) throw {code:'missing'}; parts.push(s.data().d); }
   const bin = atob(parts.join('')); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); blob = new Blob([u8], {type: f.type}); }
  if (!blob) return ''; const u = URL.createObjectURL(blob); fileUrls.set(f.id, u); return u; }
-function delFile(f){ if (!f || !f.id) return; if (!fs) { demoFiles.delete(f.id); return; } for (let i = 0; i < (f.n||0); i++) guard(FB.deleteDoc(D('files', f.id + '_' + i))); }
+function delFile(f){ if (!f || !f.id) return; if (!fs) { demoFiles.delete(f.id); return; } for (let i = 0; i < (f.n||0); i++) guard(FB.deleteDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i))); }
 function fileName(r){ return ((r.date || '') + ' ' + (r.merchant || (RMAP[r.cat] || RMAP.other)[1]) + ' RM' + r.amt).replace(/[\\/:*?"<>|]/g, '-').slice(0, 120) + (String(r.file.type) === 'application/pdf' ? '.pdf' : '.jpg'); }
 // Share sheet on phones (pick Google Drive, WhatsApp, Files...), download elsewhere.
 async function shareFile(r){ try { const u = await getFileUrl(r.file); const blob = await (await fetch(u)).blob(); const file = new File([blob], fileName(r), {type: r.file.type});
  if (navigator.canShare && navigator.canShare({files: [file]})) { try { await navigator.share({files: [file], title: file.name}); } catch(e) {} return; }
  const a = document.createElement('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); } catch(e) { toast('Could not open the file. Go online once so it can download.'); } }
+
+/* ---------- receipt photo or PDF on spending and commitments ---------- */
+const CAM = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const CLIP = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></svg>';
+function attachField(f, label){ return '<label>'+esc(label || 'Receipt (optional)')+'</label><div class="attach">' +
+ (f ? '<button type="button" class="thumb big" id="attOpen">'+(f.thumb ? '<img src="'+esc(f.thumb)+'" alt="Receipt">' : 'PDF')+'</button>' : '') +
+ '<label class="btn ghost att">'+CAM+'<span>'+(f ? 'Retake' : 'Take photo')+'</span><input type="file" name="attcam" accept="image/*" capture="environment" hidden></label>' +
+ '<label class="btn ghost att">'+CLIP+'<span>'+(f ? 'Replace' : 'Upload photo/PDF')+'</span><input type="file" name="attfile" accept="image/*,application/pdf" hidden></label>' +
+ (f ? '<button type="button" class="link" id="attDel" style="color:var(--chili)">Remove</button>' : '') + '</div><div class="note" id="attMsg"></div>'; }
+// Wires the preview, the chosen-file name, and remove. Returns a getter for the form's submit.
+function wireAttach(f){ let removed = false; const msg = $('#attMsg');
+ document.querySelectorAll('.attach input[type=file]').forEach(i => i.onchange = () => { const x = i.files[0]; if (x) { msg.textContent = 'Attached: ' + x.name; document.querySelectorAll('.attach input[type=file]').forEach(o => { if (o !== i) o.value = ''; }); } });
+ const o = $('#attOpen'); if (o) o.onclick = async () => { try { const u = await getFileUrl(f); if (u) window.open(u, '_blank'); } catch(e) { toast('Could not open the file. Go online once so it can download.'); } };
+ const d = $('#attDel'); if (d) d.onclick = () => { removed = true; d.closest('.attach').querySelectorAll('.thumb').forEach(t => t.remove()); d.remove(); msg.textContent = 'Receipt will be removed when you save.'; };
+ return async (form, priv) => { const x = (form.attcam && form.attcam.files[0]) || (form.attfile && form.attfile.files[0]);
+  if (x) { msg.textContent = 'Preparing ' + x.name + '...'; const p = await prepFile(x); const nf = await putFile(p.blob, p.type, x.name, p.thumb, priv); if (f) delFile(f); return nf; }
+  if (removed) { if (f) delFile(f); return null; } return undefined; }; }
+const attachErr = e => e && e.code === 'too_large' ? 'That PDF is over 4.5 MB. Try a photo of it instead.' : e && e.code === 'unsupported_type' ? 'Use a photo (JPG, PNG) or a PDF.' : 'Could not read that file. Try again.';
+const clipMark = f => f ? '<span class="clip" title="Has receipt">'+CLIP+'</span>' : '';
 
 /* ---------- automatic copy of receipts to the shared Google Drive folder ----------
    Uses the drive.file permission: the app only sees the folder each person picks once, and files it made. */
@@ -357,7 +380,7 @@ function billDue(b, k){ return k + '-' + String(Math.min(b.day||1, daysIn(k))).p
 function billRow(b, k){ const paid = b.paid && b.paid[k]; const due = billDue(b, k); const n = diff(due);
  const [l, cls] = paid ? ['Paid','ok'] : n < 0 ? ['Late','late'] : n <= 7 ? [n === 0 ? 'Due today' : 'Due '+dShort(due),'soon'] : ['Due '+dShort(due),''];
  let left = ''; if (b.ends) { const [ey,em] = b.ends.split('-').map(Number), [cy,cm] = k.split('-').map(Number); const ml = (ey*12+em) - (cy*12+cm) + 1; left = ml > 0 ? ' · ' + ml + ' month' + (ml === 1 ? '' : 's') + ' left' : ''; }
- return '<div class="row"><div class="main" data-edit-bill="'+esc(b.id)+'"><div class="t">'+esc(b.name)+'</div><div class="m">'+esc(b.kind||'Bill')+left+(b.who ? ' · '+esc(mName(b.who)) : '')+scopeTag(b)+'</div></div><div style="text-align:right"><div class="amt">'+rm2(b.amt)+'</div><span class="tag '+cls+'">'+esc(l)+'</span></div><button class="chk'+(paid?' on':'')+'" data-paid="'+esc(b.id)+'" data-k="'+k+'" aria-label="'+(paid?'Mark unpaid':'Mark paid')+'">'+CHECK+'</button></div>'; }
+ return '<div class="row"><div class="main" data-edit-bill="'+esc(b.id)+'" data-k="'+k+'"><div class="t">'+esc(b.name)+'</div><div class="m">'+clipMark((b.rcpt||{})[k])+esc(b.kind||'Bill')+left+(b.who ? ' · '+esc(mName(b.who)) : '')+scopeTag(b)+'</div></div><div style="text-align:right"><div class="amt">'+rm2(b.amt)+'</div><span class="tag '+cls+'">'+esc(l)+'</span></div><button class="chk'+(paid?' on':'')+'" data-paid="'+esc(b.id)+'" data-k="'+k+'" aria-label="'+(paid?'Mark unpaid':'Mark paid')+'">'+CHECK+'</button></div>'; }
 const ART = '<svg class="art" viewBox="0 0 132 96" aria-hidden="true"><ellipse cx="66" cy="88" rx="52" ry="6" fill="var(--layer)"/><path d="M14 84c10-14 26-18 40-12s30 4 44-6 24-4 22 18z" fill="var(--sageSoft)"/><g transform="translate(3 3)" fill="var(--layer)"><path d="M36 46 66 20l30 26v36H36z"/></g><path d="M36 46 66 20l30 26v36H36z" fill="var(--card)"/><path d="M30 48 66 16l36 32-5 5-31-27-31 27z" fill="var(--pandan)"/><rect x="58" y="58" width="16" height="24" rx="3" fill="var(--mango)"/><rect x="42" y="52" width="11" height="11" rx="2" fill="var(--peach)"/><rect x="79" y="52" width="11" height="11" rx="2" fill="var(--peach)"/><circle cx="108" cy="22" r="8" fill="var(--mango)" opacity=".7"/></svg>';
 const empty = (t, s, btn, act) => '<div class="empty">'+ART+'<b>'+t+'</b>'+s+(btn ? '<div style="margin-top:12px"><button class="btn" data-act="'+act+'">'+btn+'</button></div>' : '')+'</div>';
 
@@ -415,7 +438,7 @@ function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','B
   if (!cats.length) return h + '<div class="card">'+empty('Set your monthly budget', 'Make categories like groceries and petrol with a monthly limit, then log spending as it happens.', 'Set up categories', 'cats')+'</div>';
   h += '<div class="card"><h3>By category <button class="link" data-act="cats">Edit limits</button></h3>' + cats.map(c => { const s = sum(sp.filter(x => x.cat === c.id), x => x.amt); const p = c.limit ? s/c.limit*100 : 0; return '<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(c.name)+'</b><span class="amt">'+rm(s)+' <span class="m">/ '+rm(c.limit)+'</span></span></div><div class="bar"><i class="'+(p>100?'over':p>85?'warn':'')+'" style="width:'+Math.min(100,p).toFixed(1)+'%"></i></div></div>'; }).join('') + '</div>';
   const rows = sp.slice().sort((a,b) => b.date.localeCompare(a.date));
-  h += '<div class="card"><h3>Spending <span class="m">'+rows.length+' items</span></h3>' + (rows.length ? rows.map(x => { const c = S.cats.find(c => c.id === x.cat); return '<div class="row"><div class="main" data-edit-spend="'+esc(x.id)+'"><div class="t">'+esc(x.note || (c ? c.name : 'Spending'))+'</div><div class="m">'+esc(dShort(x.date))+' · '+esc(c ? c.name : 'No category')+(x.who ? ' · '+esc(mName(x.who)) : '')+scopeTag(x)+'</div></div><div class="amt">'+rm2(x.amt)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">Nothing logged this month. Tap + to add.</div>') + '</div>';
+  h += '<div class="card"><h3>Spending <span class="m">'+rows.length+' items</span></h3>' + (rows.length ? rows.map(x => { const c = S.cats.find(c => c.id === x.cat); return '<div class="row"><div class="main" data-edit-spend="'+esc(x.id)+'"><div class="t">'+esc(x.note || (c ? c.name : 'Spending'))+'</div><div class="m">'+clipMark(x.file)+esc(dShort(x.date))+' · '+esc(c ? c.name : 'No category')+(x.who ? ' · '+esc(mName(x.who)) : '')+scopeTag(x)+'</div></div><div class="amt">'+rm2(x.amt)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">Nothing logged this month. Tap + to add.</div>') + '</div>';
  }
  if (ui.money === 'bills') { const bl = activeBills(k, F).sort((a,b) => (a.day||0)-(b.day||0)); const tot = sum(bl, b => b.amt), paid = sum(bl.filter(b => b.paid && b.paid[k]), b => b.amt); const inc = sc === 'mine' ? Number(myMoney.income)||0 : sc === 'home' ? (sum(S.members, m => m.chip) || Number(settings().income) || 0) : 0; const loans = sum(bl.filter(b => b.kind === 'Loan'), b => b.amt);
   h += '<div class="stats"><div class="stat"><div class="l">Each month</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Still to pay</div><div class="v">'+rm(tot-paid)+'</div></div>'+(inc ? '<div class="stat"><div class="l">Loans vs income</div><div class="v" style="color:'+(loans/inc>.6?'var(--chili)':'inherit')+'">'+Math.round(loans/inc*100)+'%</div></div>' : '')+'</div>';
@@ -564,13 +587,13 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.done) return completeChore(byId('chores', d.done));
  if (d.undone) { const c = byId('chores', d.undone); return api.upd('chores', c.id, {doneAt: null}); }
  if (d.editChore) return choreForm(byId('chores', d.editChore));
- if (d.editBill) return billForm(byId('bills', d.editBill));
+ if (d.editBill) return billForm(byId('bills', d.editBill), d.k);
  if (d.editSpend) return spendForm(byId('spend', d.editSpend));
  if (d.editGoal) return goalForm(byId('goals', d.editGoal));
  if (d.editG) return groceryForm(byId('groceries', d.editG));
  if (d.editTax) return receiptForm(byId('tax', d.editTax));
  if (d.dep) return depositForm(byId('goals', d.dep));
- if (d.paid) { const b = byId('bills', d.paid); const p = {...(b.paid||{})}; if (p[d.k]) delete p[d.k]; else p[d.k] = today(); return api.upd('bills', b.id, {paid: p}).then(() => { if (p[d.k]) toast(b.name + ' paid'); }); }
+ if (d.paid) { const b = byId('bills', d.paid); const p = {...(b.paid||{})}; if (p[d.k]) delete p[d.k]; else p[d.k] = today(); return api.upd('bills', b.id, {paid: p}).then(() => { if (p[d.k]) toast(b.name + ' paid', (b.rcpt||{})[d.k] ? {} : {action: {label: 'Add receipt', fn: () => billForm(byId('bills', b.id), d.k)}}); }); }
  if (d.bought) { const g = byId('groceries', d.bought); api.upd('groceries', g.id, {st:'ok'}); return toast('Bought ' + g.name, () => api.upd('groceries', g.id, {st: g.st})); }
  if (d.need) return api.upd('groceries', d.need, {st:'need'});
  if (d.who) { ui.who = d.who; return render(); }
