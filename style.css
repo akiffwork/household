@@ -79,8 +79,8 @@ details summary{cursor:pointer;font-weight:700;padding:6px 0}
 .note{font-size:13px;color:var(--muted);margin:6px 0 0}
 .banner{background:var(--mangoSoft);border-radius:14px;padding:10px 14px;font-size:14px;margin-bottom:14px}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);z-index:20}
-nav.tabs .wrap{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
-nav.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font-size:11px;letter-spacing:-.01em;white-space:nowrap;font-weight:600;color:var(--muted);text-decoration:none}
+nav.tabs .wrap{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
+nav.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font-size:12px;white-space:nowrap;font-weight:600;color:var(--muted);text-decoration:none}
 nav.tabs a svg{width:24px;height:24px}
 nav.tabs a.on{color:var(--pandan)}
 .fab{position:fixed;right:max(16px,calc(50vw - 364px));bottom:calc(78px + env(safe-area-inset-bottom,0px));width:60px;height:60px;border-radius:20px;border:0;background:var(--mango);color:#1d1400;font-size:32px;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,.22);z-index:21}
@@ -271,4 +271,14 @@ label.mini{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight
 label.mini[hidden]{display:none}
 label.mini input{font-size:15px}
 .thumb.sm{width:40px;height:40px;border-radius:10px}
-@media (max-width:360px){nav.tabs a{font-size:10px}nav.tabs a.on svg{width:44px;padding:3px 10px}}
+nav.tabs .morebtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer;white-space:nowrap}
+nav.tabs .morebtn svg{width:24px;height:24px}
+nav.tabs .morebtn.on{color:var(--pandan)}
+nav.tabs .morebtn.on svg,nav.tabs .morebtn[aria-expanded=true] svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);border-radius:999px;padding:3px 14px;width:52px;height:30px;margin:-3px 0}
+.morepop{position:absolute;right:10px;bottom:calc(100% + 10px);display:flex;gap:4px;padding:8px;background:var(--card);border-radius:20px;box-shadow:0 3px 0 var(--layer),0 12px 30px -8px var(--shade);animation:morein .16s ease-out}
+.morepop[hidden]{display:none}
+.morepop a{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:72px;padding:10px 8px;border-radius:14px;font-size:12px;font-weight:600;color:var(--ink);text-decoration:none}
+.morepop a svg{width:24px;height:24px}
+.morepop a.on{background:color-mix(in srgb,var(--pandan) 16%,transparent);color:var(--pandan)}
+@keyframes morein{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
+.moreopen .fab{opacity:0;pointer-events:none;transition:opacity .12s}

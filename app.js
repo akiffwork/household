@@ -998,6 +998,7 @@ function render(){ if (!render.rolling) { render.rolling = true; try { rollMisse
   body += ({home:vHome, chores:vChores, money:vMoney, plan:vPlan, groceries:vGroceries, tax:vTax, house:vHouse})[ui.tab](); }
  $('#main').innerHTML = body;
  document.querySelectorAll('nav.tabs a').forEach(x => x.classList.toggle('on', x.dataset.t === ui.tab));
+ { const mb = $('#moreBtn'), extra = ['groceries','house','tax'].includes(ui.tab); if (mb) { mb.classList.toggle('on', extra); mb.querySelector('span').textContent = extra ? TITLES[ui.tab][0].replace('Tax folder','Tax') : 'More'; } }
  const fresh = meId() ? S.chores.filter(c => c.newFor === meId()) : []; const ct = document.querySelector('nav.tabs a[data-t=chores]'); if (ct) ct.classList.toggle('dot', fresh.length > 0);
  if (fresh.length && (mode === 'db' || mode === 'local')) announce(fresh);
  if (mode === 'db' || mode === 'local') { announceNafkah(); announceNotes(); noteSeen(); const hn = document.querySelector('nav.tabs a[data-t=home]'); if (hn) hn.classList.toggle('dot', ui.tab !== 'home' && S.notes.some(noteFresh)); }
@@ -1073,6 +1074,11 @@ $('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? even
  openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button><button type="button" data-q="list">List or note</button><button type="button" data-q="house">House repair or plan</button></div>'});
  document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd'), list: () => listForm(), house: () => houseForm()})[b.dataset.q](); }); };
 function copyList(){ const need = S.groceries.filter(g => g.st !== 'ok'); const txt = 'Shopping list\n' + AISLES.map(a => need.filter(g => (g.aisle||'Other') === a).map(g => '- ' + g.name + (g.qty ? ' (' + g.qty + ')' : '')).join('\n')).filter(Boolean).join('\n'); try { navigator.clipboard.writeText(txt).then(() => toast('List copied. Paste it into WhatsApp.'), () => toast('Could not copy here.')); } catch(e) { toast('Could not copy here.'); } }
+// Bottom bar: four main tabs, and More opens a small tray for Groceries, House and Tax.
+function setMore(open){ const p = $('#morePop'), b = $('#moreBtn'); if (!p || !b) return; p.hidden = !open; b.setAttribute('aria-expanded', open); document.body.classList.toggle('moreopen', open); }
+if ($('#moreBtn')) { $('#moreBtn').onclick = e => { e.stopPropagation(); setMore($('#morePop').hidden); };
+ $('#morePop').addEventListener('click', e => { if (e.target.closest('a')) setMore(false); });
+ document.addEventListener('click', e => { if (!e.target.closest('#morePop,#moreBtn')) setMore(false); }, true); }
 function route(){ const h = location.hash.slice(1); ui.tab = TITLES[h] ? h : 'home'; if (ui.tab === 'chores' && meId()) setTimeout(() => S.chores.filter(c => c.newFor === meId()).forEach(c => api.upd('chores', c.id, {newFor: ''})), 4000); window.scrollTo(0,0); render(); }
 addEventListener('hashchange', route);
 
