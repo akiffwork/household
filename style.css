@@ -304,3 +304,8 @@ body.kid .chips:has([data-who]){display:none}
 .row.wish{align-items:flex-start}
 .row.wish .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .row.wish .acts .btn{padding:7px 12px;font-size:13px}
+/* Card titles: title and its small note sit together on the left; the count or link goes to the right. */
+.card h3{justify-content:flex-start;flex-wrap:wrap}
+.card h3>:last-child:not(:first-child){margin-left:auto}
+.card h3 .m:not(:last-child){font-size:13px;font-weight:600;color:var(--muted)}
+.card h3>span .m{font-size:13px;font-weight:600;color:var(--muted)}
