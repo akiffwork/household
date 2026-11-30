@@ -1,4 +1,4 @@
-import { firebaseConfig, HOUSEHOLD, googleClientId } from './config.js';
+import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -59,7 +59,7 @@ const FREQ = {once:'One-off',daily:'Every day',weekly:'Every week',biweekly:'Eve
 /* ---------- store: Firebase Firestore (offline-first), or this browser only in ?demo ---------- */
 const DEMO = new URLSearchParams(location.search).has('demo') || !!window.RUMAH_DEMO;
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
-let FB = null, fs = null, auth = null, user = null;
+let FB = null, fs = null, auth = null, user = null, fbApp = null;
 const P = c => FB.collection(fs, 'households', HOUSEHOLD, c);
 const D = (c, id) => FB.doc(fs, 'households', HOUSEHOLD, c, id);
 // Private items live under people/<my email>/..., which only I can read (see firestore.rules).
@@ -428,7 +428,14 @@ function announce(list){ const neu = list.filter(c => !announced.has(c.id)); if 
  toast(msg, {icon:'info', action: {label:'View', fn: () => { location.hash = 'chores'; neu.forEach(c => api.upd('chores', c.id, {newFor: ''})); }}, ms: 9000});
  if (document.hidden) sysNotify('New chore for you', msg); }
 function sysNotify(title, body){ try { if (!('Notification' in window) || Notification.permission !== 'granted') return; navigator.serviceWorker.ready.then(r => r.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: 'rumah-chores'})).catch(() => new Notification(title, {body})); } catch(e) {} }
-async function askNotify(){ if (!('Notification' in window)) return toast('This browser can\'t show notifications. On iPhone, add the app to your Home Screen first.', {icon:'err'}); const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications are on for this phone.' : 'Notifications are off. You can allow them in your browser settings.', {icon: p === 'granted' ? 'ok' : 'info'}); closeSheet(); }
+// Push to this phone even when the app is closed: register a push token the sender (functions/) can use.
+let pushDone = false;
+async function registerPush(){ if (pushDone || !vapidKey || !fs || !user || !meId() || !('serviceWorker' in navigator) || Notification.permission !== 'granted') return; pushDone = true;
+ try { const M = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js'); if (!(await M.isSupported())) return;
+  const token = await M.getToken(M.getMessaging(fbApp), {vapidKey, serviceWorkerRegistration: await navigator.serviceWorker.ready});
+  if (token) api.set('tokens', token, {member: meId(), email: user.email.toLowerCase(), at: new Date().toISOString(), ua: navigator.userAgent.slice(0, 120)}); }
+ catch(e) { pushDone = false; console.warn('push', e); } }
+async function askNotify(){ if (!('Notification' in window)) return toast('This browser can\'t show notifications. On iPhone, add the app to your Home Screen first.', {icon:'err'}); const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications are on for this phone.' : 'Notifications are off. You can allow them in your browser settings.', {icon: p === 'granted' ? 'ok' : 'info'}); closeSheet(); if (p === 'granted') registerPush(); }
 
 function vChores(){ const t = today(); const list = S.chores.filter(c => ui.who === 'all' || c.who === ui.who || (ui.who === '' && !c.who));
  const late = sortChores(list.filter(c => choreOpen(c) && c.due < t)), now = list.filter(c => choreOpen(c) && c.due === t), next = sortChores(list.filter(c => choreOpen(c) && c.due > t)), done = list.filter(c => !choreOpen(c));
@@ -610,6 +617,7 @@ function render(){
  document.querySelectorAll('nav.tabs a').forEach(x => x.classList.toggle('on', x.dataset.t === ui.tab));
  const fresh = meId() ? S.chores.filter(c => c.newFor === meId()) : []; const ct = document.querySelector('nav.tabs a[data-t=chores]'); if (ct) ct.classList.toggle('dot', fresh.length > 0);
  if (fresh.length && (mode === 'db' || mode === 'local')) announce(fresh);
+ if (mode === 'db' && loaded && !pushDone) registerPush();
  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch(e) {} } }
  const ga = $('#gAdd'); if (ga) ga.onsubmit = e => { e.preventDefault(); const n = $('#gName').value.trim(); if (!n) return; ui.aisle = $('#gAisle').value; const ex = S.groceries.find(g => g.name.toLowerCase() === n.toLowerCase()); if (ex) api.upd('groceries', ex.id, {st:'need'}); else api.add('groceries', {name: n, aisle: ui.aisle, st:'need', qty:'', ex:false}); $('#gName').value = ''; $('#gName').focus(); };
 }
@@ -695,7 +703,7 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
  const V = 'https://www.gstatic.com/firebasejs/10.14.1/';
  try { const [a, au, st] = await Promise.all([import(V + 'firebase-app.js'), import(V + 'firebase-auth.js'), import(V + 'firebase-firestore.js')]); FB = {...a, ...au, ...st}; }
  catch(e) { $('#main').innerHTML = '<div class="card">'+empty('Could not load the app', 'Check your internet connection and open the app again.')+'</div>'; return; }
- const app = FB.initializeApp(firebaseConfig);
+ const app = FB.initializeApp(firebaseConfig); fbApp = app;
  fs = FB.initializeFirestore(app, {localCache: FB.persistentLocalCache({tabManager: FB.persistentMultipleTabManager()}), ignoreUndefinedProperties: true});
  auth = FB.initializeAuth(app, {persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence], popupRedirectResolver: FB.browserPopupRedirectResolver});
  FB.getRedirectResult(auth).catch(e => toast(authMsg(e)));

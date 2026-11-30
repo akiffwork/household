@@ -1,0 +1,24 @@
+# Deploys the push sender (functions/) to Firebase whenever it changes on main.
+# Needs the repository secret FIREBASE_SERVICE_ACCOUNT: the JSON key of a Google Cloud
+# service account in the snagwise project with the Editor role.
+name: Deploy push sender
+on:
+  push:
+    branches: [main]
+    paths: ['functions/**', 'firebase.json', '.github/workflows/deploy-functions.yml']
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --omit=dev
+        working-directory: functions
+      - name: Write credentials
+        run: printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+        env: { SA: '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' }
+      - name: Deploy
+        run: npx --yes firebase-tools@13 deploy --only functions --project snagwise --non-interactive --force
+        env: { GOOGLE_APPLICATION_CREDENTIALS: '${{ runner.temp }}/sa.json' }

@@ -1,5 +1,5 @@
 // Offline support: the app files are cached on the phone. Household data syncs through Firestore's own offline cache.
-const V = 'rumah-v8';
+const V = 'rumah-v9';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.svg', './icons/favicon-32.png', './favicon.ico'];
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const CDN = [FB + 'firebase-app.js', FB + 'firebase-auth.js', FB + 'firebase-firestore.js'];
@@ -29,5 +29,17 @@ self.addEventListener('fetch', e => {
 // Tapping a notification opens the app on the Chores tab.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => { const c = cs[0]; if (c) { c.navigate('./#chores').catch(() => {}); return c.focus(); } return self.clients.openWindow('./#chores'); }));
+  e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => { const url = (e.notification.data && e.notification.data.url) || './#chores'; const c = cs[0]; if (c) { c.navigate(url).catch(() => {}); return c.focus(); } return self.clients.openWindow(url); }));
+});
+
+// Push from the sender (functions/index.js). Shown only when no app window is in front,
+// because the open app already shows its own note.
+self.addEventListener('push', e => {
+  let p = {}; try { p = e.data ? e.data.json() : {}; } catch (_) {}
+  const d = p.data || p; const n = p.notification || {};
+  const title = d.title || n.title || 'Rumah'; const body = d.body || n.body || '';
+  e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => {
+    if (cs.some(c => c.visibilityState === 'visible')) return;
+    return self.registration.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: d.tag || 'rumah', data: {url: d.url || './#chores'}});
+  }));
 });
