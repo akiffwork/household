@@ -23,7 +23,7 @@ const STARTER = [
  ['Chicken chop','ld','ayam, kentang, sos lada hitam, kobis'],['Ikan goreng kunyit & sayur','ld','ikan selar, kunyit, sawi']];
 const AISLE_WORDS = [['Meat & fish',/ayam|daging|ikan|udang|sotong|chicken/],['Dairy & eggs',/telur|susu|mentega|keju/],['Rice, dry & tins',/beras|mee|bihun|spaghetti|oat|kicap|santan|serbuk|pes|asam|sos|roti|kaya|kacang|nasi impit|tepung|gula|minyak/]];
 const aisleFor = n => (AISLE_WORDS.find(([a,re]) => re.test(n.toLowerCase())) || ['Produce'])[0];
-const COLORS = ['#0a6a4f','#e39a00','#cc3b33','#3a6fd8','#8a4fc9','#d9587f','#2a9d8f','#6b7a2f'];
+const COLORS = ['#c4704f','#6f9572','#d9a03f','#6f8fb5','#9b86bd','#d4849a','#5f9e98','#a09656'];
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const AISLES = ['Produce','Meat & fish','Dairy & eggs','Rice, dry & tins','Drinks & snacks','Household','Baby & kids','Other'];
 const KINDS = ['Bill','Loan','Insurance','Subscription','Rent','Other'];
@@ -57,7 +57,7 @@ function nextDue(due, f){ const step = d => f === 'daily' ? addDays(d,1) : f ===
 const FREQ = {once:'One-off',daily:'Every day',weekly:'Every week',biweekly:'Every 2 weeks',monthly:'Every month'};
 
 /* ---------- store: Firebase Firestore (offline-first), or this browser only in ?demo ---------- */
-const DEMO = new URLSearchParams(location.search).has('demo');
+const DEMO = new URLSearchParams(location.search).has('demo') || !!window.RUMAH_DEMO;
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 let FB = null, fs = null, auth = null, user = null;
 const P = c => FB.collection(fs, 'households', HOUSEHOLD, c);
@@ -81,8 +81,30 @@ function av(id, size){ const m = member(id); if (!m) return '<span class="av" st
 const mName = id => (member(id) || {}).name || 'Anyone';
 
 /* ---------- toast with undo ---------- */
-let tt;
-function toast(msg, undo){ const t = $('#toast'); t.innerHTML = '<span>'+esc(msg)+'</span>' + (undo ? '<button type="button">Undo</button>' : ''); t.hidden = false; if (undo) t.querySelector('button').onclick = () => { undo(); t.hidden = true; }; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 5000); }
+const TICON = {ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', err:'<path d="M12 7v6M12 17h.01"/><circle cx="12" cy="12" r="9"/>', info:'<path d="M12 11v6M12 7h.01"/><circle cx="12" cy="12" r="9"/>', busy:'<path d="M12 3a9 9 0 1 0 9 9"/>'};
+const ERR_RE = /^(Could not|Not saved|Not allowed|Storage is full|Lost connection|No internet|Allow the|Sign-in is blocked|Drive permission|Google Drive did not|Choose the Drive|That |Use a photo)/;
+// toast(msg, undoFn) or toast(msg, {undo, action:{label, fn}, icon:'ok'|'err'|'info'|'busy', ms}). Returns {update, close}.
+// Tap to keep it open, swipe sideways to dismiss. Several stack.
+function toast(msg, o){ if (typeof o === 'function') o = {undo: o}; o = o || {};
+ const box = $('#toasts'); const el = document.createElement('div'); el.className = 'toast in'; el.setAttribute('role', 'status');
+ let timer = null, hold = false, gone = false;
+ const close = () => { if (gone) return; gone = true; clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 220); };
+ const arm = ms => { clearTimeout(timer); const lf = el.querySelector('.life'); if (!ms) { if (lf) lf.remove(); return; } if (lf) lf.style.animationDuration = ms + 'ms'; if (!hold) timer = setTimeout(close, ms); el._ms = ms; el._t0 = Date.now(); };
+ const draw = (m, p) => { const icon = p.icon || (ERR_RE.test(m) ? 'err' : 'ok'); el.className = 'toast ' + icon + (hold ? ' hold' : '');
+  const acts = []; if (p.undo) acts.push(['Undo', p.undo]); if (p.action) acts.push([p.action.label, p.action.fn]);
+  el.innerHTML = '<span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">'+TICON[icon]+'</svg></span><span class="msg">'+esc(m)+'</span>' + (acts.length ? '<span class="acts">'+acts.map((a,i) => '<button type="button" data-i="'+i+'">'+esc(a[0])+'</button>').join('')+'</span>' : '') + '<button type="button" class="x" aria-label="Dismiss">×</button>' + (icon === 'busy' ? '' : '<i class="life"></i>');
+  el.querySelectorAll('.acts button').forEach(b => b.onclick = ev => { ev.stopPropagation(); acts[+b.dataset.i][1](); close(); });
+  el.querySelector('.x').onclick = ev => { ev.stopPropagation(); close(); };
+  arm(p.ms !== undefined ? p.ms : icon === 'busy' ? 0 : (acts.length ? 7000 : 4500)); };
+ draw(msg, o);
+ el.addEventListener('click', () => { hold = !hold; el.classList.toggle('hold', hold); if (hold) clearTimeout(timer); else if (el._ms) timer = setTimeout(close, 2500); });
+ let x0 = null, dx = 0;
+ el.addEventListener('pointerdown', ev => { if (ev.target.closest('button')) return; x0 = ev.clientX; dx = 0; el.style.transition = 'none'; });
+ el.addEventListener('pointermove', ev => { if (x0 === null) return; dx = ev.clientX - x0; if (Math.abs(dx) > 6) { el.style.transform = 'translateX(' + dx + 'px) rotate(' + dx/40 + 'deg)'; el.style.opacity = String(1 - Math.min(1, Math.abs(dx)/220)); } });
+ const end = () => { if (x0 === null) return; x0 = null; el.style.transition = ''; if (Math.abs(dx) > 80) { el.style.transform = 'translateX(' + (dx > 0 ? 400 : -400) + 'px)'; close(); } else { el.style.transform = ''; el.style.opacity = ''; } if (Math.abs(dx) > 6) el.addEventListener('click', e => e.stopImmediatePropagation(), {capture: true, once: true}); };
+ el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+ box.appendChild(el); const all = box.querySelectorAll('.toast:not(.out)'); if (all.length > 3) all[0].querySelector('.x').click();
+ return {update: (m, p) => { if (!gone) draw(m, p || {}); }, close}; }
 
 /* ---------- bottom sheet ---------- */
 let sheetSubmit = null;
@@ -257,7 +279,7 @@ function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
    catch(e) { $('#sheetOk').disabled = false; $('#upmsg').textContent = e && e.code === 'too_large' ? 'That PDF is over 4.5 MB. Try a photo of it instead.' : e && e.code === 'unsupported_type' ? 'Use a photo (JPG, PNG) or a PDF.' : 'Could not read that file. Try again.'; return false; } }
   const blob = d.blob; delete d.blob; if (d.file) d.drive = null; const id = r.id || rid();
   if (r.id) api.upd('tax', r.id, d); else api.set('tax', id, {...d, ex:false});
-  if (tokP && blob) { toast('Receipt saved. Copying to Google Drive...'); tokP.then(tok => copyOne(tok, {...r, ...d, id}, blob)).then(() => toast('Receipt saved and copied to Google Drive'), e => toast('Receipt saved. ' + driveErr(e) + ' It will copy later.')); }
+  if (tokP && blob) { const tt = toast('Receipt saved. Copying to Google Drive...', {icon:'busy'}); const go = () => tokP.then(tok => copyOne(tok, {...r, ...d, id}, blob)).then(g => tt.update('Copied to Google Drive', {action: {label:'Open', fn: () => window.open(g.url, '_blank')}}), e => tt.update(driveErr(e) + ' It will copy later.', {icon:'err', action: {label:'Retry', fn: () => copyPending(true)}})); go(); }
   else toast(file && driveCfg().root ? 'Receipt saved. It will copy to Google Drive when you are online.' : 'Receipt saved'); } });
  if (r.file) { const show = async () => { try { return await getFileUrl(r.file); } catch(e) { toast('This receipt has not downloaded yet. Go online once.'); return ''; } };
   const img = $('#rImg'); if (img) show().then(u => { if (u && $('#rImg') === img) img.src = u; });
@@ -298,14 +320,15 @@ function billRow(b, k){ const paid = b.paid && b.paid[k]; const due = billDue(b,
  const [l, cls] = paid ? ['Paid','ok'] : n < 0 ? ['Late','late'] : n <= 7 ? [n === 0 ? 'Due today' : 'Due '+dShort(due),'soon'] : ['Due '+dShort(due),''];
  let left = ''; if (b.ends) { const [ey,em] = b.ends.split('-').map(Number), [cy,cm] = k.split('-').map(Number); const ml = (ey*12+em) - (cy*12+cm) + 1; left = ml > 0 ? ' · ' + ml + ' month' + (ml === 1 ? '' : 's') + ' left' : ''; }
  return '<div class="row"><div class="main" data-edit-bill="'+esc(b.id)+'"><div class="t">'+esc(b.name)+'</div><div class="m">'+esc(b.kind||'Bill')+left+(b.who ? ' · '+esc(mName(b.who)) : '')+'</div></div><div style="text-align:right"><div class="amt">'+rm2(b.amt)+'</div><span class="tag '+cls+'">'+esc(l)+'</span></div><button class="chk'+(paid?' on':'')+'" data-paid="'+esc(b.id)+'" data-k="'+k+'" aria-label="'+(paid?'Mark unpaid':'Mark paid')+'">'+CHECK+'</button></div>'; }
-const empty = (t, s, btn, act) => '<div class="empty"><b>'+t+'</b>'+s+(btn ? '<div style="margin-top:12px"><button class="btn" data-act="'+act+'">'+btn+'</button></div>' : '')+'</div>';
+const ART = '<svg class="art" viewBox="0 0 132 96" aria-hidden="true"><ellipse cx="66" cy="88" rx="52" ry="6" fill="var(--layer)"/><path d="M14 84c10-14 26-18 40-12s30 4 44-6 24-4 22 18z" fill="var(--sageSoft)"/><g transform="translate(3 3)" fill="var(--layer)"><path d="M36 46 66 20l30 26v36H36z"/></g><path d="M36 46 66 20l30 26v36H36z" fill="var(--card)"/><path d="M30 48 66 16l36 32-5 5-31-27-31 27z" fill="var(--pandan)"/><rect x="58" y="58" width="16" height="24" rx="3" fill="var(--mango)"/><rect x="42" y="52" width="11" height="11" rx="2" fill="var(--peach)"/><rect x="79" y="52" width="11" height="11" rx="2" fill="var(--peach)"/><circle cx="108" cy="22" r="8" fill="var(--mango)" opacity=".7"/></svg>';
+const empty = (t, s, btn, act) => '<div class="empty">'+ART+'<b>'+t+'</b>'+s+(btn ? '<div style="margin-top:12px"><button class="btn" data-act="'+act+'">'+btn+'</button></div>' : '')+'</div>';
 
 function moneyHeader(k){ const s = settings(); const inc = Number(s.income)||0; const bills = sum(activeBills(k), b => b.amt); const spent = sum(monthSpend(k), x => x.amt); const left = inc - bills - spent;
- if (!inc) return '<div class="hero"><div class="lab">'+esc(mLabel(k))+'</div><div class="big">'+rm(bills+spent)+'</div><div class="lab">out so far: '+rm(bills)+' in commitments, '+rm(spent)+' spent. <button class="link" data-act="settings" style="color:var(--onP);text-decoration:underline">Add your income</button> to see what is left.</div></div>';
+ if (!inc) return '<div class="hero"><div class="lab">'+esc(mLabel(k))+'</div><div class="big">'+rm(bills+spent)+'</div><div class="lab">out so far: '+rm(bills)+' in commitments, '+rm(spent)+' spent. <button class="link" data-act="settings" style="color:var(--onHead);text-decoration:underline">Add your income</button> to see what is left.</div></div>';
  const w = v => Math.max(0, Math.min(100, v/inc*100)).toFixed(1)+'%';
  return '<div class="hero"><div class="lab">Left for '+esc(mLabel(k))+'</div><div class="big">'+(left < 0 ? '−' : '')+rm(Math.abs(left))+'</div>' +
- '<div class="mbar" role="img" aria-label="Income split"><i style="width:'+w(bills)+';background:#ffc23d"></i><i style="width:'+w(spent)+';background:#ff8f6b"></i><i style="flex:1;background:rgba(255,255,255,.55)"></i></div>' +
- '<div class="legend"><span><b style="background:#ffc23d"></b>Commitments '+rm(bills)+'</span><span><b style="background:#ff8f6b"></b>Spent '+rm(spent)+'</span><span><b style="background:rgba(255,255,255,.55)"></b>Income '+rm(inc)+'</span></div></div>'; }
+ '<div class="mbar" role="img" aria-label="Income split"><i style="width:'+w(bills)+';background:#f6d37f"></i><i style="width:'+w(spent)+';background:#7d3a26"></i><i style="flex:1;background:rgba(255,255,255,.5)"></i></div>' +
+ '<div class="legend"><span><b style="background:#f6d37f"></b>Commitments '+rm(bills)+'</span><span><b style="background:#7d3a26"></b>Spent '+rm(spent)+'</span><span><b style="background:rgba(255,255,255,.55)"></b>Income '+rm(inc)+'</span></div></div>'; }
 
 function vHome(){ const k = ym(today()); const t = today();
  const due = sortChores(S.chores.filter(c => choreOpen(c) && (c.due||t) <= t));
@@ -511,7 +534,7 @@ addEventListener('hashchange', route);
 /* ---------- example data (marked ex:true so it can be removed) ---------- */
 async function loadExamples(){ const t = today(), k = ym(t), ids = {};
  const real = S.members.filter(m => !m.ex);
- for (const [i,[n,c]] of [['Ayah','#0a6a4f'],['Ibu','#d9587f'],['Aiman','#3a6fd8'],['Sara','#e39a00']].entries()) { if (real.length) { ids[n] = real[i % real.length].id; continue; } const id = rid(); ids[n] = id; await api.set('members', id, {name:n, color:c, ex:true}); }
+ for (const [i,[n,c]] of [['Ayah','#c4704f'],['Ibu','#d4849a'],['Aiman','#6f8fb5'],['Sara','#d9a03f']].entries()) { if (real.length) { ids[n] = real[i % real.length].id; continue; } const id = rid(); ids[n] = id; await api.set('members', id, {name:n, color:c, ex:true}); }
  for (const [ti,o,tm,w,rep,pl] of [['School sports day',3,'08:00','Sara','none','SK Taman Melati'],['Dentist check-up',6,'10:30','Ibu','none','Klinik Pergigian Senyum'],['Family dinner at Tok\'s house',(7-((pd(t).getDay()+6)%7))%7 || 7,'19:30','','weekly',''],['Futsal training',1,'17:00','Aiman','weekly','Arena Futsal'],['PIBG meeting',10,'20:30','Ayah','none','Dewan sekolah']]) await api.add('events', {title:ti, date: addDays(t,o), time:tm, who: w ? ids[w] : '', repeat:rep, place:pl, note:'', ex:true});
  for (const [o,b,l,dn] of [[0,'Nasi lemak','Sup ayam & sayur','Ikan bakar & air asam'],[1,'Roti canai & dhal','','Ayam masak merah'],[2,'','Nasi goreng kampung','Kari ayam']]) { const doc = {ex:true}; if (b) doc.b = b; if (l) doc.l = l; if (dn) doc.d = dn; if (!S.meals.find(x => x.id === addDays(t,o))) await api.set('meals', addDays(t,o), doc); }
  const ch = [['Wash the dishes after dinner','daily',0,'Aiman',1,true],['Take out the rubbish','weekly',0,'Ayah',1,false],['Fold and put away laundry','weekly',1,'Ibu',2,false],['Water the plants','daily',-1,'Sara',1,false],['Clean the bathroom','weekly',3,'Ayah',3,false],['Tidy toys before bed','daily',0,'Sara',1,false],['Pay school PIBG fee','once',4,'Ibu',0,false]];
@@ -536,7 +559,7 @@ function signOut(){ if (auth) FB.signOut(auth); }
 /* ---------- boot ---------- */
 ui.month = ym(today()); ui.calMonth = ui.month; route();
 (async () => {
- if (DEMO) { mode = 'local'; COLS.forEach(c => { mem[c] = lsLoad(c); S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); }); return render(); }
+ if (DEMO) { mode = 'local'; COLS.forEach(c => { mem[c] = lsLoad(c); S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); }); render(); if (window.RUMAH_DEMO && !S.members.length) loadExamples(); return; }
  if (!firebaseConfig.apiKey || /PASTE/.test(firebaseConfig.apiKey)) { mode = 'config'; return render(); }
  const V = 'https://www.gstatic.com/firebasejs/10.14.1/';
  try { const [a, au, st] = await Promise.all([import(V + 'firebase-app.js'), import(V + 'firebase-auth.js'), import(V + 'firebase-firestore.js')]); FB = {...a, ...au, ...st}; }

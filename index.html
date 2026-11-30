@@ -31,7 +31,7 @@
 <a href="#tax" data-t="tax"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Tax</a>
 </div></nav>
 <div id="sheet" hidden><div class="scrim" id="scrim"></div><form class="panel" id="sheetForm" novalidate><header><h2 id="sheetTitle"></h2><button type="button" class="btn ghost" id="sheetClose">Close</button></header><div id="sheetBody"></div><footer id="sheetFoot"></footer></form></div>
-<div id="toast" hidden></div>
+<div id="toasts" aria-live="polite"></div>
 
 <script type="module" src="app.js"></script>
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>

@@ -1,10 +1,10 @@
-/* VOICE everyday: a family's shared home notebook, calm and quick to use with one thumb
+/* VOICE everyday: a family's shared home notebook, calm, soft and quick to use with one thumb
    IDEA the kitchen fridge board: today's jobs, the shopping list and the month's money at a glance
    PICTURE the money band on Home: what is left this month, with bills, spending and remainder drawn as one bar
-   COLOUR white ground, pandan green dominant, mango yellow support, chili red only for late or over
+   COLOUR cream paper by day, dim warm grey with lamp light at night; soft terracotta dominant, butter yellow for bills, sage for done, soft coral only for late or over
    TYPE Plus Jakarta Sans throughout, heavy for figures
-   LAYOUT one 760px column; green header band, cards below, fixed bottom tab bar; same on phone */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1613);--ink:light-dark(#10201b,#e6f0ec);--muted:light-dark(#566962,#9db1aa);--line:light-dark(#dce6e1,#22352f);--card:light-dark(#f2f7f4,#13221d);--pandan:light-dark(#0a6a4f,#38b88a);--pandanDeep:light-dark(#07523d,#0f3a2d);--onP:#ffffff;--mango:light-dark(#e39a00,#ffc23d);--mangoSoft:light-dark(#fff1cc,#3a2e0d);--chili:light-dark(#cc3b33,#ff7a6e);--chiliSoft:light-dark(#fde3e0,#3b1714)}
+   LAYOUT one 760px column; terracotta paper strip with a torn edge on top, paper cards below, fixed bottom tab bar; same on phone */
+:root{color-scheme:light dark;--bg:light-dark(#f5eee5,#26221f);--ink:light-dark(#3a2e28,#f1e6d9);--muted:light-dark(#86736a,#b5a594);--line:light-dark(#eadccd,#3d3631);--card:light-dark(#fffaf4,#312c28);--layer:light-dark(#ecdcca,#1d1a17);--shade:light-dark(rgba(120,80,50,.16),rgba(0,0,0,.45));--pandan:light-dark(#c4704f,#e3957a);--pandanDeep:light-dark(#a95a3d,#b86b50);--onP:light-dark(#ffffff,#2a1d17);--head:light-dark(#c97a5b,#7f4a37);--onHead:#fff8f2;--mango:light-dark(#e2ad4d,#ecc47a);--mangoSoft:light-dark(#fbeccb,#463a24);--sage:light-dark(#6f9572,#9cc19d);--sageSoft:light-dark(#e3eddf,#2f3a2e);--chili:light-dark(#cf6553,#f08f7f);--chiliSoft:light-dark(#f9e0d9,#4a2d27);--peach:light-dark(#f2b195,#e9a083);--glow:light-dark(rgba(255,214,170,.35),rgba(255,176,105,.17))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{background:var(--bg)}
@@ -100,8 +100,6 @@ nav.tabs a.on{color:var(--pandan)}
 .colors input{display:none}
 .colors span{display:block;width:34px;height:34px;border-radius:50%;border:3px solid transparent}
 .colors input:checked+span{border-color:var(--ink)}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 14px;display:flex;gap:14px;align-items:center;z-index:50;font-size:14px;max-width:calc(100vw - 32px)}
-#toast button{background:none;border:0;color:var(--mango);font-weight:800}
 .menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .menu button{padding:18px 12px;border-radius:16px;border:1px solid var(--line);background:var(--card);font-weight:700;font-size:16px}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
@@ -127,3 +125,70 @@ nav.tabs a.on{color:var(--pandan)}
 body[data-gate] nav.tabs,body[data-gate] .fab,body[data-gate] .gear{display:none}
 img{max-width:100%}
 [hidden]{display:none!important}
+
+/* ---------- paper cut-out layer ---------- */
+html,body{background:var(--bg)}
+body{background-image:radial-gradient(ellipse 80% 45% at 50% 28%,var(--glow),transparent 72%),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .3 0 0 0 0 .2 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");background-attachment:fixed,scroll}
+.top{background:var(--head);color:var(--onHead);position:relative;padding-bottom:30px;filter:drop-shadow(0 3px 0 var(--layer)) drop-shadow(0 8px 10px var(--shade))}
+.top::after{content:"";position:absolute;left:0;right:0;bottom:-13px;height:14px;background:var(--head);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='14' viewBox='0 0 120 14'%3E%3Cpath d='M0 0h120v6c-7 3-12 7-20 6s-11-6-19-5-13 7-21 7-12-5-20-6-14 4-21 4S7 7 0 6z'/%3E%3C/svg%3E") repeat-x 0 0/120px 14px;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='14' viewBox='0 0 120 14'%3E%3Cpath d='M0 0h120v6c-7 3-12 7-20 6s-11-6-19-5-13 7-21 7-12-5-20-6-14 4-21 4S7 7 0 6z'/%3E%3C/svg%3E") repeat-x 0 0/120px 14px}
+.gear{background:rgba(255,255,255,.2);color:var(--onHead);border-radius:999px;box-shadow:0 2px 0 rgba(0,0,0,.08)}
+.mbar{background:rgba(255,255,255,.28);border-radius:999px;height:12px}
+main{padding-top:26px}
+.card,.stat,.day{background:var(--card);border-radius:20px;box-shadow:3px 4px 0 var(--layer),0 10px 18px -12px var(--shade);border:0}
+.card{padding:18px}
+.stat{padding:14px 16px}
+.row{border-top:1px dashed var(--line)}
+.chk{border-color:color-mix(in srgb,var(--pandan) 55%,transparent);color:var(--pandan)}
+.chk.on{background:var(--sage);border-color:var(--sage);color:#fff}
+.tag.ok{background:var(--sageSoft);color:var(--sage)}
+.tag.soon{color:light-dark(#8a5d12,#f1d08f)}
+.bar{background:color-mix(in srgb,var(--line) 80%,transparent);border-radius:999px}
+.bar i{border-radius:999px}
+.bar i.warn{background:var(--mango)}
+.chip{border:0;background:var(--card);box-shadow:2px 2px 0 var(--layer)}
+.chip.on{background:var(--pandan);color:var(--onP);box-shadow:2px 2px 0 var(--pandanDeep)}
+.seg{background:var(--layer);border-radius:16px}
+.seg button.on{background:var(--card);box-shadow:2px 2px 0 color-mix(in srgb,var(--shade) 60%,transparent)}
+.btn{border-radius:999px;box-shadow:0 3px 0 var(--pandanDeep);transition:transform .12s,box-shadow .12s}
+.btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--pandanDeep)}
+.btn.ghost{background:var(--card);border:0;box-shadow:0 3px 0 var(--layer)}
+.btn.danger{box-shadow:0 3px 0 color-mix(in srgb,var(--chili) 35%,transparent)}
+.mnav button{background:var(--card);border:0;box-shadow:2px 3px 0 var(--layer);border-radius:14px}
+input,select,textarea{background:var(--card);border:1.5px solid var(--line);border-radius:14px}
+.banner{background:var(--mangoSoft);border-radius:16px;box-shadow:3px 3px 0 color-mix(in srgb,var(--mango) 35%,transparent)}
+nav.tabs{background:var(--card);border-top:0;box-shadow:0 -3px 0 var(--layer),0 -8px 20px -10px var(--shade)}
+nav.tabs a{position:relative}
+nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);border-radius:999px;padding:3px 14px;width:52px;height:30px;margin:-3px 0}
+.fab{background:var(--pandan);color:var(--onP);border-radius:22px;box-shadow:3px 4px 0 var(--pandanDeep),0 12px 22px -8px var(--shade)}
+.panel{background:var(--bg);border-radius:26px 26px 0 0;box-shadow:0 -4px 0 var(--layer)}
+.scrim{background:rgba(40,25,15,.42)}
+.menu button{border:0;background:var(--card);box-shadow:3px 3px 0 var(--layer)}
+.cal button{background:transparent}
+.cal button.sel{background:var(--pandan);color:var(--onP)}
+.cal button.today{color:var(--pandan);box-shadow:inset 0 0 0 2px var(--pandan)}
+.thumb{border:0;background:var(--bg);box-shadow:2px 2px 0 var(--layer)}
+.dish{border:0;background:var(--card);box-shadow:2px 2px 0 var(--layer)}
+.dish.on{background:var(--pandan);color:var(--onP)}
+.empty .art{display:block;width:132px;height:96px;margin:0 auto 12px}
+
+/* ---------- interactive toasts ---------- */
+#toasts{position:fixed;left:0;right:0;bottom:calc(150px + env(safe-area-inset-bottom,0px));z-index:50;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;padding:0 16px;pointer-events:none}
+.toast{pointer-events:auto;position:relative;overflow:hidden;width:min(440px,100%);background:color-mix(in srgb,var(--card) 86%,var(--pandan));transform:rotate(-.6deg);color:var(--ink);border-radius:18px;padding:12px 12px 14px 14px;display:flex;align-items:center;gap:12px;box-shadow:3px 4px 0 color-mix(in srgb,var(--pandan) 30%,var(--layer)),0 16px 30px -10px var(--shade);touch-action:pan-y;user-select:none;font-size:14px;line-height:1.35}
+.toast .ic{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--sageSoft);color:var(--sage)}
+.toast .ic svg{width:18px;height:18px}
+.toast.err .ic{background:var(--chiliSoft);color:var(--chili)}
+.toast.info .ic{background:var(--mangoSoft);color:light-dark(#8a5d12,#f1d08f)}
+.toast.busy .ic svg{animation:spin 1s linear infinite}
+.toast .msg{flex:1;font-weight:600}
+.toast .acts{display:flex;gap:6px;flex:none}
+.toast .acts button{border:0;border-radius:999px;padding:7px 12px;font-weight:800;font-size:13px;background:color-mix(in srgb,var(--pandan) 14%,transparent);color:var(--pandan);min-height:34px}
+.toast .x{border:0;background:none;color:var(--muted);width:28px;height:28px;border-radius:50%;flex:none;font-size:18px;line-height:1}
+.toast .life{position:absolute;left:0;bottom:0;height:3px;background:var(--pandan);opacity:.5;width:100%;transform-origin:left;animation:life linear forwards}
+.toast.hold .life{animation-play-state:paused;opacity:.2}
+.toast.hold{box-shadow:3px 4px 0 var(--pandan),0 14px 28px -10px var(--shade)}
+.toast.in{animation:tin .28s cubic-bezier(.2,1.4,.4,1)}
+.toast.out{transition:transform .2s,opacity .2s;opacity:0}
+@keyframes life{to{transform:scaleX(0)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes tin{from{transform:translateY(16px) rotate(-1.5deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.toast.in{animation:none}.toast.busy .ic svg{animation:none}}
