@@ -12,7 +12,7 @@ body{color:var(--ink);font:16px/1.5 "Plus Jakarta Sans",system-ui,sans-serif;ove
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 .wrap{max-width:760px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-.top{background:var(--pandan);color:var(--onP);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 18px);padding-bottom:22px}
+.top{background:var(--pandan);color:var(--onP);padding-top:calc(env(safe-area-inset-top,0px) + 18px);padding-bottom:22px}
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .hname{font-weight:800;font-size:20px;letter-spacing:-.01em}
 .gear{background:rgba(255,255,255,.16);border:0;color:var(--onP);border-radius:12px;height:40px;padding:0 14px;font-weight:600;font-size:14px}
