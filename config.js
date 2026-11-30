@@ -13,7 +13,7 @@ export const firebaseConfig = {
 export const HOUSEHOLD = 'rumah';
 
 // Google OAuth web client ID, used to copy receipts to Google Drive. Leave empty to turn that off.
-export const googleClientId = '';
+export const googleClientId = '237180193744-ndj2ptnnvstr1gg5ncp6t9p0f0litdsm.apps.googleusercontent.com';
 
 // Web Push certificate key pair (Firebase console > Project settings > Cloud Messaging > Web Push certificates).
 // Leave empty to turn off pushes when the app is closed.
