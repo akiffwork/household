@@ -209,3 +209,12 @@ nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);bo
 .clip{display:inline-flex;vertical-align:-3px;margin-right:4px;color:var(--pandan)}
 .clip svg{width:14px;height:14px}
 body:has(#sheet:not([hidden])) #toasts{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 12px);flex-direction:column}
+.litem{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;padding:9px 0;border-top:1px dashed var(--line);font-weight:600;font-size:15px}
+.litem:first-of-type{border-top:0}
+.litem .lbox{flex:none;width:26px;height:26px;border-radius:8px;border:2px solid color-mix(in srgb,var(--pandan) 55%,transparent);display:grid;place-items:center;color:#fff}
+.litem .lbox svg{width:16px;height:16px}
+.litem.on .lbox{background:var(--sage);border-color:var(--sage)}
+.litem.on span:last-child{color:var(--muted);text-decoration:line-through}
+.ladd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px}
+.ladd .btn{min-height:46px}
+.notebody{white-space:normal;line-height:1.6;background:var(--mangoSoft);border-radius:12px;padding:12px 14px;transform:rotate(-.4deg)}
