@@ -287,3 +287,7 @@ nav.tabs .morebtn.on svg,nav.tabs .morebtn[aria-expanded=true] svg{background:co
 .moreopen .fab{opacity:0;pointer-events:none;transition:opacity .12s}
 .seg[style*="--n:4"] button{font-size:12px;letter-spacing:-.01em}
 .seg .sm{display:none}@media (max-width:380px){.seg .lg{display:none}.seg .sm{display:block}}
+.ask{background:var(--card);border-radius:18px;padding:14px 16px;margin-bottom:14px;border:2px dashed color-mix(in srgb,var(--pandan) 45%,transparent);display:flex;flex-direction:column;gap:6px}
+.ask span{color:var(--muted);font-size:14px}
+.ask .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ask .acts .btn{padding:9px 14px;font-size:14px}
