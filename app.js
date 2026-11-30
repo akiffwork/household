@@ -49,7 +49,8 @@ const daysIn = k => { const [y,m] = k.split('-').map(Number); return new Date(y,
 const mLabel = k => pd(k+'-01').toLocaleDateString('en-MY',{month:'long',year:'numeric'});
 const dShort = s => pd(s).toLocaleDateString('en-MY',{day:'numeric',month:'short'});
 const diff = s => Math.round((pd(s) - pd(today()))/864e5);
-const rm = (n, dec) => 'RM ' + Number(n||0).toLocaleString('en-MY',{minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:0});
+let hideMoney = false; try { hideMoney = localStorage.getItem('rumah:hideMoney') === '1'; } catch(e) {}
+const rm = (n, dec) => hideMoney ? 'RM •••' : 'RM ' + Number(n||0).toLocaleString('en-MY',{minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:0});
 const rm2 = n => rm(n, Math.round(n) !== Number(n));
 const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g,'')); return isFinite(n) ? Math.round(n*100)/100 : 0; };
 function dueLabel(s){ const n = diff(s); if (n < 0) return [n === -1 ? '1 day late' : (-n)+' days late','late']; if (n === 0) return ['Today','soon']; if (n === 1) return ['Tomorrow','soon']; if (n < 7) return [pd(s).toLocaleDateString('en-MY',{weekday:'long'}),'']; return [dShort(s),'']; }
@@ -345,6 +346,11 @@ function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
   const ro = $('#rOpen'); if (ro) ro.onclick = async e => { e.preventDefault(); const u = await show(); if (u) window.open(u, '_blank'); };
   const rp = $('#rOpenPdf'); if (rp) rp.onclick = async () => { const u = await show(); if (u) window.open(u, '_blank'); };
   $('#rShare').onclick = () => shareFile(r); } }
+
+/* ---------- privacy screen for amounts ---------- */
+const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>';
+function toggleMoney(){ hideMoney = !hideMoney; try { localStorage.setItem('rumah:hideMoney', hideMoney ? '1' : '0'); } catch(e) {} render(); toast(hideMoney ? 'Amounts hidden' : 'Amounts showing', {icon:'info', ms: 2000}); }
 
 /* ---------- day / night ---------- */
 const THEME_ICON = {auto:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>', light:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>', dark:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'};
@@ -659,7 +665,7 @@ const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores',
 function render(){
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
- let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="theme" aria-label="Theme: '+themeName()+'. Tap to change" title="'+themeName()+'">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="settings">Household</button></div></div>';
+ let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear themeb" data-act="theme" aria-label="Theme: '+themeName()+'. Tap to change" title="'+themeName()+'">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="settings">Household</button></div></div>';
  top += ui.tab === 'home' ? moneyHeader(ym(today())) : '<h1 class="tabtitle">'+TITLES[ui.tab][0]+'</h1><div class="sub">'+TITLES[ui.tab][1]+'</div>';
  $('#top').innerHTML = top;
  let body = '';
@@ -685,7 +691,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.nheart) { const n = S.notes.find(x => x.id === d.nheart); if (n && meId()) { const h = n.hearts || []; api.upd('notes', n.id, {hearts: h.includes(meId()) ? h.filter(x => x !== meId()) : [...h, meId()]}); } return; }
  if (d.nreply) { const n = S.notes.find(x => x.id === d.nreply); return noteForm(n && n.from !== meId() ? n.from : (n && n.to) || ''); }
  if (d.ndone) { const n = S.notes.find(x => x.id === d.ndone); if (n) { const prev = strip(n); api.del('notes', n.id); toast('Note cleared', () => api.set('notes', n.id, prev)); } return; }
