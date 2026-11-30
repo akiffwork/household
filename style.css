@@ -251,3 +251,4 @@ nav.tabs a.dot::after{content:"";position:absolute;top:6px;left:calc(50% + 10px)
 .flow .fl b{font-variant-numeric:tabular-nums}
 .flow .fl.tot{border-top:1px dashed var(--line);margin-top:2px;padding-top:8px;font-weight:700}
 .flow .fl.good b{color:var(--pandan)}.flow .fl.bad b{color:var(--chili)}
+.flow .fl.ex{cursor:pointer;color:var(--pandan)}.flow .fl.ex b{color:var(--pandan)}
