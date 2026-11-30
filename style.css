@@ -296,3 +296,11 @@ details.who summary{cursor:pointer}
 details.who div{padding:3px 0 0 14px}
 label.lockcb{margin-top:10px}
 fieldset[disabled] input,fieldset[disabled] select,fieldset[disabled] textarea{opacity:.75}
+.kidonly{display:none!important}
+body.kid nav.tabs .kidonly{display:flex!important}
+body.kid nav.tabs a[data-t=money],body.kid nav.tabs a[data-t=plan],body.kid #moreBtn,body.kid #morePop{display:none!important}
+body.kid nav.tabs .wrap{grid-template-columns:repeat(3,minmax(0,1fr))}
+body.kid .chips:has([data-who]){display:none}
+.row.wish{align-items:flex-start}
+.row.wish .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.row.wish .acts .btn{padding:7px 12px;font-size:13px}
