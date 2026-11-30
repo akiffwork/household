@@ -365,6 +365,7 @@ function settingsForm(){ const s = settings();
  field('Add someone', '<div class="two" style="grid-template-columns:minmax(0,1fr) minmax(0,7em) auto">'+inp('newm','','placeholder="Name" autocomplete="off"')+'<select name="newr" aria-label="Role">'+ROLES.map(r => opt(r, r, S.members.length ? 'Child' : '')).join('')+'</select><button type="button" class="btn" id="addm">Add</button></div>') +
  '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
  '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
+ '<label>Start fresh</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deletes every chore, bill, spending, saving, receipt, event, meal, list and grocery item for both of you. Keeps family members who have an email, the household name, and your Drive folder.</div></div><button type="button" class="btn ghost" id="wipeAll" style="color:var(--chili)">Delete everything</button></div>' +
  (driveAvail() ? '<label>Google Drive copy of receipts</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone. New receipts copy there by themselves.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared receipts folder. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' : '') +
  '<p class="note">'+(user ? 'Signed in as '+esc(user.email)+'. Everything syncs between your phones and works offline. <button type="button" class="link" data-act="signout">Sign out</button>' : 'Demo mode: changes stay in this browser only.')+'</p>' +
  ('Notification' in window ? '<label>Phone notifications</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(Notification.permission === 'granted' ? 'On for this phone' : 'Off')+'</div><div class="m">Get a nudge when someone assigns you a chore.</div></div>'+(Notification.permission === 'granted' ? '' : '<button type="button" class="btn ghost" data-act="notify">Turn on</button>')+'</div>' : '') +
@@ -376,7 +377,14 @@ function settingsForm(){ const s = settings();
  $('#addm').onclick = () => { addMember(f); setTimeout(settingsForm, 60); };
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
  $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
- $('#exClear').onclick = () => { COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => api.del(c, x.id))); closeSheet(); toast('Example data removed'); };
+ $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { n++; delFile(x.file); api.del(c, x.id); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
+ $('#wipeAll').onclick = e => { const b = e.currentTarget; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Tap again to delete all'; return; } closeSheet(); wipeAll(); };
+}
+async function wipeAll(){ const t = toast('Deleting everything…', {icon:'busy', ms: 0}); let n = 0;
+ for (const c of COLS) for (const x of [...S[c]]) { if (c === 'settings') continue; if (c === 'members' && x.email) continue; n++; api.del(c, x.id); }
+ if (fs) { try { for (const col of [P('files'), PC('files')]) { const s = await FB.getDocs(col); s.docs.forEach(d => guard(FB.deleteDoc(d.ref))); } } catch(e) {} } else demoFiles.clear();
+ t.update ? t.update('Deleted ' + n + ' entries. Fresh start!', {icon:'ok', ms: 3500}) : toast('Deleted ' + n + ' entries. Fresh start!');
+ location.hash = '#home'; render();
 }
 function addMember(f){ const n = f.newm.value.trim(); if (!n) return; const c = [...f.mc].find(r => r.checked); const first = !S.members.length && user; api.add('members', {name: n, color: c ? c.value : COLORS[0], role: f.newr ? f.newr.value : '', email: first ? user.email.toLowerCase() : '', ex:false}); f.newm.value = ''; }
 
