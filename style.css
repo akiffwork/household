@@ -266,3 +266,6 @@ input[type=file]{padding:8px 10px;font-size:14px}
 .two>div{min-width:0}
 label.cb{display:flex;align-items:center;gap:10px}
 label.cb input{width:22px;height:22px;min-height:0;flex:none;margin:0}
+label.mini{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--muted);margin:0}
+label.mini[hidden]{display:none}
+label.mini input{font-size:15px}
