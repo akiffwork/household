@@ -198,3 +198,7 @@ nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);bo
 .toast.party .msg{font-weight:700}
 @keyframes pop{from{transform:scale(.2) rotate(-40deg)}}
 @media(prefers-reduced-motion:reduce){.toast.party .ic{animation:none}}
+.vsw{display:inline-flex;background:rgba(0,0,0,.12);border-radius:999px;padding:3px;margin-bottom:10px}
+.vsw button{border:0;background:none;color:var(--onHead);font-weight:700;font-size:14px;border-radius:999px;padding:6px 16px;min-height:34px;opacity:.85}
+.vsw button.on{background:var(--onHead);color:var(--pandanDeep);opacity:1;box-shadow:0 2px 0 rgba(0,0,0,.12)}
+.banner .chip{min-height:36px;padding:6px 12px}
