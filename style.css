@@ -198,3 +198,4 @@ nav.tabs a.on svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);bo
 .toast.party .msg{font-weight:700}
 @keyframes pop{from{transform:scale(.2) rotate(-40deg)}}
 @media(prefers-reduced-motion:reduce){.toast.party .ic{animation:none}}
+.themeb{width:40px;padding:0;display:grid;place-items:center}
