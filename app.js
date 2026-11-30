@@ -164,9 +164,12 @@ function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; ope
  field('Chore', inp('title', c.title, 'required placeholder="e.g. Take out the rubbish" autocomplete="off"')) +
  '<div class="two"><div>'+field('Who', '<select name="who">'+memberOpts(c.who,'Anyone')+'</select>')+'</div><div>'+field('Repeats', '<select name="freq">'+Object.entries(FREQ).map(([k,v]) => opt(k,v,c.freq)).join('')+'</select>')+'</div></div>' +
  '<div class="two"><div>'+field('Next due', inp('due', c.due, 'type="date"'))+'</div><div>'+field('Points', inp('pts', c.pts, 'type="number" min="0" max="20" inputmode="numeric"'))+'</div></div>' +
- '<label class="cb"><input type="checkbox" name="rotate" '+(c.rotate?'checked':'')+'> Take turns: pass to the next person when done</label>' + (c.by && member(c.by) ? '<p class="note">Assigned by '+esc(mName(c.by))+'.</p>' : ''),
+ '<label class="cb"><input type="checkbox" name="rotate" '+(c.rotate?'checked':'')+'> Take turns: pass to the next person when done</label>' +
+ '<label class="cb"><input type="checkbox" name="strict" '+(c.strict?'checked':'')+'> On time only: if missed, it counts as missed and does not carry over (e.g. solat)</label>' +
+ '<div id="strictBy"'+(c.strict?'':' hidden')+'>'+field('Must be done by (optional)', inp('byTime', c.byTime, 'type="time"'))+'</div>' + (c.by && member(c.by) ? '<p class="note">Assigned by '+esc(mName(c.by))+'.</p>' : ''),
  onDelete: c.id ? () => { const prev = strip(c); api.del('chores', c.id); toast('Chore deleted', () => api.set('chores', c.id, prev)); } : null,
- onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked}; if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } }); }
+ onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked, strict: f.strict.checked, byTime: f.strict.checked ? f.byTime.value : ''}; if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } });
+ const sf = $('#sheetForm'); sf.strict.onchange = () => { $('#strictBy').hidden = !sf.strict.checked; }; }
 
 function completeChore(c){
  const prev = strip(c); const by = c.who || meId(); const full = Number(c.pts)||0, late = !!c.due && c.due < today(); const done = [...(c.done||[]), {d: today(), by, p: late ? full / 2 : full, due: c.due || today(), late}].slice(-1000);
@@ -409,9 +412,19 @@ const activeBills = (k, f) => S.bills.filter(b => (!b.ends || b.ends >= k) && (f
 const monthSpend = (k, f) => S.spend.filter(x => ym(x.date) === k && (f ? f(x) : mineOrHome(x)));
 const sum = (a, f) => a.reduce((t, x) => t + (Number(f ? f(x) : x) || 0), 0);
 const choreOpen = c => !(c.freq === 'once' && c.doneAt);
+const nowHM = () => { try { return new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Kuala_Lumpur', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).format(new Date()); } catch(e) { const d = new Date(); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); } };
+// On-time-only chores (like solat): past their time they are missed, not late.
+const missedNow = c => c.strict && choreOpen(c) && !!c.due && (c.due < today() || (c.due === today() && !!c.byTime && nowHM() > c.byTime));
+// After their day, on-time-only chores log a miss and move to the next day they are due.
+function rollMissed(){ const t = today(); S.chores.filter(c => c.strict && choreOpen(c) && c.due && c.due < t).forEach(c => {
+ const done = [...(c.done||[])]; let d = c.due, n = 0; const who = c.who || '';
+ if (c.freq === 'once') { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); api.upd('chores', c.id, {done: done.slice(-1000), doneAt: d, missed: true}); return; }
+ const step = x => c.freq === 'daily' ? addDays(x,1) : c.freq === 'weekly' ? addDays(x,7) : c.freq === 'biweekly' ? addDays(x,14) : (() => { const k = addMonths(ym(x),1); return k + '-' + String(Math.min(pd(c.due).getDate(), daysIn(k))).padStart(2,'0'); })();
+ while (d < t && n < 400) { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); d = step(d); n++; }
+ api.upd('chores', c.id, {done: done.slice(-1000), due: d}); }); }
 const sortChores = a => a.slice().sort((x,y) => (x.due||'').localeCompare(y.due||''));
-function choreRow(c){ const [l, cls] = c.freq === 'once' && c.doneAt ? ['Done '+dShort(c.doneAt),'ok'] : dueLabel(c.due || today());
- return '<div class="row'+(c.newFor && c.newFor === meId() ? ' fresh' : '')+'">'+av(c.who)+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div><div class="m">'+(c.by && c.by !== c.who && member(c.by) ? esc(mName(c.by))+' → '+esc(mName(c.who)) : esc(mName(c.who)))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
+function choreRow(c){ const miss = missedNow(c); const [l, cls] = c.freq === 'once' && c.doneAt ? [c.missed ? 'Missed' : 'Done '+dShort(c.doneAt), c.missed ? 'late' : 'ok'] : miss ? ['Missed', 'late'] : dueLabel(c.due || today());
+ return '<div class="row'+(c.newFor && c.newFor === meId() ? ' fresh' : '')+'">'+av(c.who)+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div><div class="m">'+(c.by && c.by !== c.who && member(c.by) ? esc(mName(c.by))+' → '+esc(mName(c.who)) : esc(mName(c.who)))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.strict ? ', on time only'+(c.byTime ? ' by '+esc(fmtTime(c.byTime)) : '') : '')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(miss ? '' : choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
 function billDue(b, k){ return k + '-' + String(Math.min(b.day||1, daysIn(k))).padStart(2,'0'); }
 function billRow(b, k){ const paid = b.paid && b.paid[k]; const due = billDue(b, k); const n = diff(due);
  const [l, cls] = paid ? ['Paid','ok'] : n < 0 ? ['Late','late'] : n <= 7 ? [n === 0 ? 'Due today' : 'Due '+dShort(due),'soon'] : ['Due '+dShort(due),''];
@@ -670,7 +683,7 @@ function vChores(){ return '<div class="seg">'+[['list','Chores'],['done','Done'
 /* ---------- done list and rewards ---------- */
 const ePts = (e, c) => e.p != null ? Number(e.p) || 0 : Number(c.pts) || 0;
 const monOf = t => addDays(t, -((pd(t).getDay()+6)%7));
-const doneLog = from => { const out = []; S.chores.forEach(c => (c.done||[]).forEach((e, i) => { if (e.d >= from) out.push({c, e, i}); })); return out.sort((a, b) => b.e.d.localeCompare(a.e.d) || a.c.title.localeCompare(b.c.title)); };
+const doneLog = (from, missed) => { const out = []; S.chores.forEach(c => (c.done||[]).forEach((e, i) => { if (e.d >= from && !!e.missed === !!missed) out.push({c, e, i}); })); return out.sort((a, b) => b.e.d.localeCompare(a.e.d) || a.c.title.localeCompare(b.c.title)); };
 const earned = id => S.chores.reduce((n, c) => n + (c.done||[]).filter(e => (e.by||'') === id).reduce((s, e) => s + ePts(e, c), 0), 0);
 const spentPts = id => sum(S.redeems.filter(r => r.who === id), r => r.cost);
 // Kid-friendly points: late chores earn half, a clean week earns a bonus, unspent points grow every Monday.
@@ -679,7 +692,7 @@ const earnedIn = (id, a, b) => S.chores.reduce((n, c) => n + (c.done||[]).filter
 const redeemedIn = (id, a, b) => sum(S.redeems.filter(r => r.who === id && (r.at||'') >= a && (r.at||'') <= b), r => r.cost);
 // A clean week: they finished at least one chore due that week, everything due that week was done on time, and nothing is left open.
 function cleanWeek(id, w){ const end = addDays(w, 6); let n = 0, ok = true;
- S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') !== id || !e.due || e.due < w || e.due > end) return; n++; if (e.late || e.d > e.due) ok = false; }); if (choreOpen(c) && c.who === id && c.due && c.due >= w && c.due <= end) ok = false; });
+ S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') !== id || !e.due || e.due < w || e.due > end) return; n++; if (e.missed || e.late || e.d > e.due) ok = false; }); if (choreOpen(c) && c.who === id && c.due && c.due >= w && c.due <= end) ok = false; });
  return ok && n > 0; }
 function ptsBook(id){ const t = today(), cur = monOf(t); let bal = earnedIn(id, '', addDays(PTS_START, -1)) - redeemedIn(id, '', addDays(PTS_START, -1)), interest = 0, bonus = 0, lastInt = 0, lastBonus = 0;
  for (let w = PTS_START, n = 0; w <= cur && n < 520; w = addDays(w, 7), n++) {
@@ -688,11 +701,11 @@ function ptsBook(id){ const t = today(), cur = monOf(t); let bal = earnedIn(id, 
  return {bal: Math.round(bal * 10) / 10, interest: Math.round(interest * 10) / 10, bonus, lastInt, lastBonus}; }
 const ptsLeft = id => ptsBook(id).bal;
 // This week so far, for the "keep going" nudge.
-const weekStatus = id => { const w = monOf(today()), end = addDays(w, 6); let late = 0, left = 0; S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') === id && e.due >= w && e.due <= end && (e.late || e.d > e.due)) late++; }); if (choreOpen(c) && c.who === id && c.due && c.due <= end) left++; }); return {late, left}; };
+const weekStatus = id => { const w = monOf(today()), end = addDays(w, 6); let late = 0, left = 0; S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') === id && e.due >= w && e.due <= end && (e.missed || e.late || e.d > e.due)) late++; }); if (choreOpen(c) && c.who === id && c.due && c.due <= end) left++; }); return {late, left}; };
 const ptsTxt = n => n + ' pt' + (n == 1 ? '' : 's');
 function vDone(){ const t = today(), from = ui.doneRange === 'week' ? monOf(t) : t;
  const log = doneLog(from).filter(x => ui.who === 'all' || (x.e.by||'') === ui.who);
- const openToday = S.chores.filter(c => choreOpen(c) && (c.due||t) <= t && (ui.who === 'all' || c.who === ui.who));
+ const openToday = S.chores.filter(c => choreOpen(c) && !missedNow(c) && (c.due||t) <= t && (ui.who === 'all' || c.who === ui.who));
  let h = '<div class="chips">'+[['today','Today'],['week','This week']].map(([v,l]) => '<button class="chip'+(ui.doneRange===v?' on':'')+'" data-done-range="'+v+'">'+l+'</button>').join('')+'</div>';
  h += '<div class="chips"><button class="chip'+(ui.who==='all'?' on':'')+'" data-who="all">Everyone</button>'+S.members.map(m => '<button class="chip'+(ui.who===m.id?' on':'')+'" data-who="'+esc(m.id)+'">'+av(m.id)+esc(m.name)+'</button>').join('')+'</div>';
  h += '<div class="stats"><div class="stat"><div class="l">Done '+(ui.doneRange === 'week' ? 'this week' : 'today')+'</div><div class="v">'+log.length+'</div></div><div class="stat"><div class="l">Points earned</div><div class="v">'+sum(log, x => ePts(x.e, x.c))+'</div></div><div class="stat"><div class="l">Still to do today</div><div class="v">'+openToday.length+'</div></div></div>';
@@ -700,6 +713,8 @@ function vDone(){ const t = today(), from = ui.doneRange === 'week' ? monOf(t) :
  else { const days = [...new Set(log.map(x => x.e.d))];
   h += days.map(d => { const rows = log.filter(x => x.e.d === d);
    return '<div class="card"><h3>'+(d === t ? 'Today' : d === addDays(t,-1) ? 'Yesterday' : esc(dShort(d)))+' <span class="m">'+rows.length+' done</span></h3>'+rows.map(({c, e, i}) => '<div class="row">'+av(e.by)+'<div class="main"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(e.by ? mName(e.by) : 'Someone')+(ePts(e, c) ? ' · +'+ptsTxt(ePts(e, c)) : '')+(e.late ? ' (late, half points)' : '')+'</div></div><button class="chk on" data-undo-done="'+esc(c.id)+'" data-i="'+i+'" aria-label="Not done after all">'+CHECK+'</button></div>').join('')+'</div>'; }).join(''); }
+ const missed = doneLog(from, true).filter(x => ui.who === 'all' || (x.e.by||'') === ui.who);
+ if (missed.length) h += '<div class="card"><h3>Missed <span class="m">'+missed.length+'</span></h3>'+missed.map(({c, e}) => '<div class="row">'+av(e.by)+'<div class="main"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(e.by ? mName(e.by) : 'Someone')+' · '+esc(dShort(e.due))+(c.byTime ? ' · by '+esc(fmtTime(c.byTime)) : '')+'</div></div><span class="tag late">Missed</span></div>').join('')+'</div>';
  if (openToday.length) h += '<div class="card"><h3>Not done yet <span class="m">'+openToday.length+'</span></h3>'+sortChores(openToday).map(choreRow).join('')+'</div>';
  return h; }
 function vRewards(){ const pend = S.redeems.filter(r => !r.given).sort((a, b) => (a.at||'').localeCompare(b.at||'')), given = S.redeems.filter(r => r.given).sort((a, b) => (b.givenAt||b.at||'').localeCompare(a.givenAt||a.at||''));
@@ -909,7 +924,7 @@ function vPlan(){ return '<div class="seg">'+[['calendar','Calendar'],['meals','
 
 /* ---------- render ---------- */
 const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type']};
-function render(){
+function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
  let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear themeb" data-act="theme" aria-label="Theme: '+themeName()+'. Tap to change" title="'+themeName()+'">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="settings">Household</button></div></div>';
