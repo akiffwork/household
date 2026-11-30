@@ -2,7 +2,7 @@ import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists'];
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes'];
 const S = {}; COLS.forEach(c => S[c] = []);
 const mem = {};
 let db = null, mode = 'loading', loaded = false;
@@ -427,6 +427,7 @@ function vHome(){ const k = ym(today()); const t = today();
  const need = S.groceries.filter(g => g.st !== 'ok');
  let h = '';
  if (!S.members.length) h += '<div class="card"><h3>Set up your household</h3><p class="note" style="margin:0 0 12px">Add who lives here so chores and receipts can be assigned. Or fill the app with example data to look around first.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="settings">Add family members</button><button class="btn ghost" data-act="examples">Show example data</button></div></div>';
+ h += clockCard() + notesCard();
  h += '<div class="homegrid"><div>';
  h += '<div class="card"><h3>Chores today <a href="#chores">All chores</a></h3>' + (due.length ? due.map(choreRow).join('') : S.chores.some(c => (c.done||[]).some(e => e.d === t)) ? '<div class="m" style="color:var(--pandan);font-weight:700">All done for today. Terima kasih, everyone!</div>' : '<div class="m" style="color:var(--muted)">Nothing due today.' + (S.chores.length ? '' : ' <button class="link" data-act="chore">Add a chore</button>') + '</div>') + (soon.length ? '<details style="margin-top:6px"><summary>Next 2 days ('+soon.length+')</summary>'+soon.map(choreRow).join('')+'</details>' : '') + '</div>';
  h += '<div class="card"><h3>Shopping list <a href="#groceries">Open</a></h3>' + (need.length ? '<div style="font-size:15px">'+need.slice(0,8).map(g => '<span class="tag '+(g.st==='low'?'soon':'')+'" style="display:inline-block;margin:0 6px 6px 0;font-size:13px">'+esc(g.name)+'</span>').join('')+(need.length > 8 ? '<span class="m"> and '+(need.length-8)+' more</span>' : '')+'</div>' : '<div class="m" style="color:var(--muted)">Nothing to buy.</div>') + '</div>';
@@ -438,6 +439,44 @@ function vHome(){ const k = ym(today()); const t = today();
  h += '<div class="card"><h3>Savings <a href="#money" data-money="savings">All</a></h3>' + (S.goals.filter(mineOrHome).length ? S.goals.filter(mineOrHome).map(g => { const p = g.target ? Math.min(100, (g.saved||0)/g.target*100) : 0; return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(g.name)+'</b><span class="amt">'+rm(g.saved)+' <span class="m">of '+rm(g.target)+'</span></span></div><div class="bar"><i style="width:'+p.toFixed(1)+'%"></i></div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">No goals yet. <button class="link" data-act="goal">Start one</button></div>') + '</div>';
  h += '</div></div>';
  return h; }
+
+/* ---------- clock (Malaysia time) ---------- */
+const TZ = 'Asia/Kuala_Lumpur';
+function clockParts(){ const d = new Date(); const g = o => new Intl.DateTimeFormat('en-MY', {timeZone: TZ, ...o}).format(d);
+ const hm = g({hour:'numeric', minute:'2-digit', hour12:true}).replace(/\s*(am|pm)$/i, ''); const ap = g({hour:'numeric', hour12:true}).match(/am|pm/i)?.[0].toUpperCase() || '';
+ const h24 = +new Intl.DateTimeFormat('en-GB', {timeZone: TZ, hour:'2-digit', hour12:false}).format(d) % 24;
+ const greet = h24 < 5 ? 'Selamat malam' : h24 < 12 ? 'Selamat pagi' : h24 < 14 ? 'Selamat tengah hari' : h24 < 19 ? 'Selamat petang' : 'Selamat malam';
+ return {hm, ap, day: g({weekday:'long'}), hari: g({weekday:'long'}).replace(/^\w+/, w => ({Monday:'Isnin',Tuesday:'Selasa',Wednesday:'Rabu',Thursday:'Khamis',Friday:'Jumaat',Saturday:'Sabtu',Sunday:'Ahad'})[w] || w), date: g({day:'numeric', month:'long', year:'numeric'}), greet}; }
+function clockCard(){ const c = clockParts(); return '<div class="card clock" aria-live="off"><div class="cg" id="clkG">'+c.greet+(me() ? ', '+esc(me().name) : '')+'</div><div class="ct"><span id="clkT">'+c.hm+'</span><small id="clkA">'+c.ap+'</small></div><div class="cd"><b id="clkD">'+c.day+'</b> <span class="m" id="clkH">'+c.hari+'</span></div><div class="cdt" id="clkDt">'+c.date+'</div><div class="ctz">Malaysia time</div></div>'; }
+setInterval(() => { const el = document.getElementById('clkT'); if (!el) return; const c = clockParts(); const set = (id, v) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; };
+ set('clkT', c.hm); set('clkA', c.ap); set('clkD', c.day); set('clkH', c.hari); set('clkDt', c.date); set('clkG', c.greet + (me() ? ', ' + me().name : '')); }, 1000);
+
+/* ---------- notes for each other ---------- */
+const NOTE_COL = ['#f6dc8c','#f2b8a6','#bcd4b4','#b9cde3'];
+const ago = at => { const s = (Date.now() - new Date(at)) / 1000; if (!(s >= 0) || s < 60) return 'just now'; if (s < 3600) return Math.floor(s/60) + ' min ago'; if (s < 86400) return Math.floor(s/3600) + 'h ago'; const d = Math.floor(s/86400); return d === 1 ? 'yesterday' : d + ' days ago'; };
+const noteForMe = n => { const m = meId(); return !!m && n.from !== m && (!n.to || n.to === m); };
+const noteFresh = n => noteForMe(n) && !(n.seen || []).includes(meId());
+function notesCard(){ const ns = [...S.notes].sort((a,b) => (b.at||'').localeCompare(a.at||''));
+ const one = n => { const hearts = (n.hearts || []); const mine = hearts.includes(meId());
+  return '<div class="note-p'+(noteFresh(n) ? ' fresh' : '')+'" style="--nc:'+NOTE_COL[(n.color||0) % NOTE_COL.length]+'"><div class="nt">'+esc(n.text).replace(/\n/g,'<br>')+'</div><div class="nm">'+esc(mName(n.from))+' → '+(n.to ? esc(mName(n.to)) : 'Everyone')+' · '+ago(n.at)+'</div><div class="na"><button class="nh'+(mine?' on':'')+'" data-nheart="'+esc(n.id)+'" aria-label="Love this note">♥'+(hearts.length ? ' '+hearts.length : '')+'</button><button class="link" data-nreply="'+esc(n.id)+'">Reply</button><button class="link" data-ndone="'+esc(n.id)+'">Done</button></div></div>'; };
+ return '<div class="card"><h3>Notes for each other <button class="link" data-act="note">+ Leave a note</button></h3>' + (ns.length ? '<div class="notes">'+ns.slice(0,6).map(one).join('')+'</div>'+(ns.length > 6 ? '<details><summary>Older notes ('+(ns.length-6)+')</summary><div class="notes">'+ns.slice(6).map(one).join('')+'</div></details>' : '') : '<div class="m" style="color:var(--muted)">No notes yet. Leave one: "Dah beli susu", "Jangan lupa ambil Aiman pukul 1", or just "Love you".</div>') + '</div>'; }
+function noteForm(to){ const others = S.members.filter(m => m.id !== meId());
+ openSheet({title:'Leave a note', submit:'Post note', body:
+  '<label>For</label><div class="chips" style="margin-bottom:0"><label class="chip"><input type="radio" name="to" value=""'+(to ? '' : ' checked')+' hidden>Everyone</label>'+others.map(m => '<label class="chip"><input type="radio" name="to" value="'+esc(m.id)+'"'+(to === m.id ? ' checked' : '')+' hidden>'+esc(m.name)+'</label>').join('')+'</div>' +
+  field('Note', '<textarea name="text" rows="4" maxlength="500" placeholder="e.g. Dah masak nasi, lauk dalam peti" required></textarea>') +
+  '<label>Paper</label><div class="colors">'+NOTE_COL.map((c,i) => '<label><input type="radio" name="nc" value="'+i+'"'+(i === 0 ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>',
+  onSubmit: f => { const text = f.text.value.trim(); if (!text) { f.text.focus(); return false; } const toV = [...f.to].find(r => r.checked)?.value || '';
+   api.add('notes', {text, from: meId() || '', to: toV, at: new Date().toISOString(), color: +([...f.nc].find(r => r.checked)?.value || 0), seen: [], hearts: [], ex: false});
+   toast('Note left for ' + (toV ? mName(toV) : 'everyone'), {icon:'heart'}); } });
+ const chips = () => document.querySelectorAll('#sheetForm .chips .chip').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); chips();
+ document.querySelectorAll('#sheetForm input[name=to]').forEach(r => r.onchange = chips); setTimeout(() => $('#sheetForm textarea')?.focus(), 80); }
+const noteSeenNow = new Set();
+function noteSeen(){ if (ui.tab !== 'home' || document.hidden || !meId()) return; S.notes.filter(n => noteFresh(n) && !noteSeenNow.has(n.id)).forEach(n => { noteSeenNow.add(n.id); setTimeout(() => api.upd('notes', n.id, {seen: [...(n.seen||[]), meId()]}), 5000); }); }
+const announcedNotes = new Set();
+function announceNotes(){ const neu = S.notes.filter(n => noteFresh(n) && !announcedNotes.has(n.id)); if (!neu.length) return; neu.forEach(n => announcedNotes.add(n.id));
+ const n = neu[0]; const msg = neu.length === 1 ? mName(n.from) + ': ' + (n.text.length > 70 ? n.text.slice(0,70) + '…' : n.text) : neu.length + ' new notes for you';
+ if (ui.tab !== 'home') toast(msg, {icon:'heart', action: {label:'Read', fn: () => { location.hash = 'home'; }}, ms: 9000});
+ if (document.hidden) sysNotify('New note', msg); }
 
 /* ---------- "assigned to you" notes ---------- */
 const announced = new Set();
@@ -636,6 +675,7 @@ function render(){
  document.querySelectorAll('nav.tabs a').forEach(x => x.classList.toggle('on', x.dataset.t === ui.tab));
  const fresh = meId() ? S.chores.filter(c => c.newFor === meId()) : []; const ct = document.querySelector('nav.tabs a[data-t=chores]'); if (ct) ct.classList.toggle('dot', fresh.length > 0);
  if (fresh.length && (mode === 'db' || mode === 'local')) announce(fresh);
+ if (mode === 'db' || mode === 'local') { announceNotes(); noteSeen(); const hn = document.querySelector('nav.tabs a[data-t=home]'); if (hn) hn.classList.toggle('dot', ui.tab !== 'home' && S.notes.some(noteFresh)); }
  if (mode === 'db' && loaded && !pushDone) registerPush();
  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch(e) {} } }
  const ga = $('#gAdd'); if (ga) ga.onsubmit = e => { e.preventDefault(); const n = $('#gName').value.trim(); if (!n) return; ui.aisle = $('#gAisle').value; const ex = S.groceries.find(g => g.name.toLowerCase() === n.toLowerCase()); if (ex) api.upd('groceries', ex.id, {st:'need'}); else api.add('groceries', {name: n, aisle: ui.aisle, st:'need', qty:'', ex:false}); $('#gName').value = ''; $('#gName').focus(); };
@@ -645,7 +685,10 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.nheart) { const n = S.notes.find(x => x.id === d.nheart); if (n && meId()) { const h = n.hearts || []; api.upd('notes', n.id, {hearts: h.includes(meId()) ? h.filter(x => x !== meId()) : [...h, meId()]}); } return; }
+ if (d.nreply) { const n = S.notes.find(x => x.id === d.nreply); return noteForm(n && n.from !== meId() ? n.from : (n && n.to) || ''); }
+ if (d.ndone) { const n = S.notes.find(x => x.id === d.ndone); if (n) { const prev = strip(n); api.del('notes', n.id); toast('Note cleared', () => api.set('notes', n.id, prev)); } return; }
  if (d.themeset) { setTheme(d.themeset); document.querySelectorAll('[data-themeset]').forEach(b => b.classList.toggle('on', b.dataset.themeset === d.themeset)); return; }
  if (d.view) { ui.view = d.view; return render(); }
  if (d.scope) { ui.scope = d.scope; return render(); }
@@ -704,6 +747,8 @@ async function loadExamples(){ const t = today(), k = ym(t), ids = {};
  const y = t.slice(0,4); for (const [m,a,c,d,w] of [['Popular Bookstore',230,'lifestyle','-03-14','Ayah'],['Klinik Mediviron',180,'medself','-05-02','Ibu'],['Tadika Seri Bestari (Jan-Jun)',1800,'childcare','-06-30','Ibu'],['Decathlon',260,'sports','-08-19','Ayah'],['SSPN deposit',2000,'sspn','-09-01','Ayah'],['Unifi bill (internet)',129,'lifestyle','-10-05','Ayah']]) await api.add('tax', {merchant:m, amt:a, cat:c, date: y+d, who: ids[w], ex:true});
  if (!settings().name) await api.set('settings','home', {...strip(settings()), name: 'Rumah Kita'}); if (!myMoney.income) saveMyMoney({income: 7800});
  await api.add('lists', {title:'Balik kampung packing', kind:'check', items: LIST_TPL[2][2].split('|').map((t,i) => ({t, done: i < 3})), date: addDays(t, 12), pin:true, by: ids.Ibu, at: new Date().toISOString(), ex:true});
+ await api.add('notes', {text:'Dah masak nasi, lauk dalam peti. Panaskan je ya', from: ids.Ibu, to: ids.Ayah, at: new Date(Date.now() - 40*60000).toISOString(), color: 0, seen: [], hearts: [], ex:true});
+ await api.add('notes', {text:'Jangan lupa ambil Aiman pukul 1 hari Jumaat', from: ids.Ayah, to: '', at: new Date(Date.now() - 26*3600000).toISOString(), color: 2, seen: [], hearts: [ids.Ibu], ex:true});
  await api.add('lists', {title:'Useful numbers', kind:'note', note:'Plumber Ah Seng 012-345 6789\nTNB breakdown 15454\nWi-Fi: RumahKita_5G', items:[], by: ids.Ayah, at: new Date().toISOString(), ex:true});
  toast('Example data added. Remove it any time under Household.');
 }

@@ -40,3 +40,30 @@ exports.choreAssigned = functions
     await Promise.all(res.responses.map((r, i) =>
       !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
   });
+
+// Sends a push when someone leaves a note. `to` is a member id, or '' for everyone except the writer.
+exports.noteAdded = functions
+  .region('asia-southeast1')
+  .firestore.document('households/{h}/notes/{id}')
+  .onCreate(async (snap, ctx) => {
+    const n = snap.data() || {};
+    if (n.ex || !n.text) return;
+    const db = admin.firestore();
+    const base = `households/${ctx.params.h}`;
+    let tokSnap;
+    if (n.to) tokSnap = await db.collection(`${base}/tokens`).where('member', '==', n.to).get();
+    else tokSnap = await db.collection(`${base}/tokens`).get();
+    const docs = tokSnap.docs.filter(d => d.data().member && d.data().member !== n.from);
+    if (!docs.length) return;
+    const fromSnap = n.from ? await db.doc(`${base}/members/${n.from}`).get() : null;
+    const fromName = fromSnap && fromSnap.exists ? fromSnap.data().name : 'Someone';
+    const tokens = docs.map(d => d.id);
+    const text = n.text.length > 120 ? n.text.slice(0, 120) + '…' : n.text;
+    const res = await admin.messaging().sendEachForMulticast({
+      tokens,
+      data: { title: `Note from ${fromName}`, body: text, url: './#home', tag: `note-${ctx.params.id}` },
+      webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+    });
+    await Promise.all(res.responses.map((r, i) =>
+      !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+  });
