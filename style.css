@@ -51,8 +51,11 @@ main{padding-top:16px;padding-bottom:calc(150px + env(safe-area-inset-bottom,0px
 .chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--bg);border-radius:22px;padding:8px 14px;font-size:14px;font-weight:600;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;min-height:40px}
 .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px}
-.seg button{border:0;background:none;border-radius:10px;padding:10px;font-weight:700;font-size:15px}
+.seg{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));background:var(--card);border-radius:14px;padding:4px;margin-bottom:14px;gap:2px}
+.seg button{border:0;background:none;border-radius:11px;padding:8px 4px 7px;font:inherit;font-weight:700;font-size:13px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;cursor:pointer;transition:color .15s,background .15s}
+.seg button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg button svg{width:20px;height:20px;flex:none}
+.seg button.on{color:var(--pandan)}
 .seg button.on{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .mnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .mnav button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:20px}
@@ -282,3 +285,5 @@ nav.tabs .morebtn.on svg,nav.tabs .morebtn[aria-expanded=true] svg{background:co
 .morepop a.on{background:color-mix(in srgb,var(--pandan) 16%,transparent);color:var(--pandan)}
 @keyframes morein{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
 .moreopen .fab{opacity:0;pointer-events:none;transition:opacity .12s}
+.seg[style*="--n:4"] button{font-size:12px;letter-spacing:-.01em}
+.seg .sm{display:none}@media (max-width:380px){.seg .lg{display:none}.seg .sm{display:block}}
