@@ -454,10 +454,12 @@ function balanceForm(view){ const k = ui.month || ym(today()), mo = mLabel(k).sp
   '<p class="note" style="margin-top:0">If the app does not match what is really in '+who+', type the real figure here. The app works out the rest from your entries. Only '+(view === 'me' ? 'you' : 'this household')+' see'+(view === 'me' ? '' : 's')+' it.</p>' +
   field('What do you want to set?', '<select name="mode"><option value="now">What is left right now in '+esc(mo)+'</option><option value="start">What was there at the start of a month</option><option value="zero">Reset: start from zero in '+esc(mo)+'</option></select>') +
   '<div id="balAmt">'+field('Amount (RM)', inp('amt', '', 'inputmode="decimal" placeholder="e.g. 1250"'))+'<label class="cb"><input type="checkbox" name="neg"> This is a shortfall (we are short, not left over)</label></div>' +
+  (view === 'home' ? '<label class="cb" id="balChip" hidden><input type="checkbox" name="mvchip" checked> Chip-ins ticked for '+esc(mLabel(addMonths(k,-1)).split(' ')[0])+' count for '+esc(mo)+' instead (pay came late in '+esc(mLabel(addMonths(k,-1)).split(' ')[0])+')</label>' : '') +
   '<div id="balMonth" hidden>'+field('Month', '<input type="month" name="k" value="'+esc(k)+'">')+'</div>' +
   '<p class="note">Right now the app says '+rm2(leftNow(k, view))+' is left in '+esc(mo)+'. Counting starts from '+esc(mLabel(o.k))+(o.amt ? ' with '+rm2(o.amt) : '')+'.</p>',
   onSubmit: f => { const mode = f.mode.value; let amt = Math.abs(num(f.amt.value)); if (f.neg.checked) amt = -amt; let op;
-   if (mode === 'zero') op = {k, amt: 0};
+   if (mode === 'zero') { op = {k, amt: 0}; const pk = addMonths(k, -1);
+    if (f.mvchip && f.mvchip.checked) S.members.forEach(m => { const cp = {...(m.chipPaid||{})}; if (cp[pk] && !cp[k]) { cp[k] = cp[pk]; delete cp[pk]; api.upd('members', m.id, {chipPaid: cp}); } }); }
    else if (mode === 'start') op = {k: f.k.value || k, amt};
    else { const base = Math.round((incOf(k, view) - sum(moneyParts(k, view), p => p[1])) * 100) / 100; op = {k, amt: Math.round((amt - base) * 100) / 100}; }
    op.at = today(); op.by = meId() || ''; op.mode = mode;
@@ -465,7 +467,7 @@ function balanceForm(view){ const k = ui.month || ym(today()), mo = mLabel(k).sp
    if (view === 'me') saveMyMoney({opening: op}); else api.set('settings', 'home', {...strip(settings()), opening: op});
    const undo = () => view === 'me' ? saveMyMoney({opening: prev}) : api.set('settings', 'home', {...strip(settings()), opening: prev});
    toast(mode === 'zero' ? 'Balance reset. Counting starts fresh from ' + mLabel(k) + '.' : 'Balance adjusted. ' + mo + ' now shows ' + rm2(leftNow(k, view)) + ' left.', {icon: 'ok', undo}); } });
- const f = $('#sheetForm'), sync = () => { $('#balMonth').hidden = f.mode.value !== 'start'; $('#balAmt').hidden = f.mode.value === 'zero'; if (f.mode.value === 'start') { f.amt.value = Math.abs(o.amt); f.neg.checked = o.amt < 0; } else if (f.mode.value === 'now') { const v = leftNow(k, view); f.amt.value = Math.abs(v); f.neg.checked = v < 0; } };
+ const f = $('#sheetForm'), sync = () => { $('#balMonth').hidden = f.mode.value !== 'start'; $('#balAmt').hidden = f.mode.value === 'zero'; if ($('#balChip')) $('#balChip').hidden = f.mode.value !== 'zero' || !S.members.some(m => m.chipPaid && m.chipPaid[addMonths(k,-1)] && !m.chipPaid[k]); if (f.mode.value === 'start') { f.amt.value = Math.abs(o.amt); f.neg.checked = o.amt < 0; } else if (f.mode.value === 'now') { const v = leftNow(k, view); f.amt.value = Math.abs(v); f.neg.checked = v < 0; } };
  f.mode.onchange = sync; sync(); }
 function moneyHeader(k){ const view = ui.view === 'me' && me() ? 'me' : 'home';
  const sw = me() ? '<div class="vsw" role="tablist">'+[['home','Household'],['me','Me']].map(([v,l]) => '<button type="button" role="tab" aria-selected="'+(view===v)+'" class="'+(view===v?'on':'')+'" data-view="'+v+'">'+l+'</button>').join('')+'</div>' : '';
@@ -515,7 +517,7 @@ const chipDone = (m, k) => !!(m.chipPaid && m.chipPaid[k]);
 function chipRow(m, k){ const dd = diff(chipDue(m, k)); const done = chipDone(m, k);
  return '<div class="row">'+av(m.id)+'<div class="main"><div class="t">'+esc(m.name)+'\'s chip-in for '+esc(mLabel(k).split(' ')[0])+'</div><div class="m">'+(done ? 'Transferred' : 'Transfer on '+esc(dShort(chipDue(m, k)))+(dd < 0 && dd >= -10 ? ' · late' : dd === 0 ? ' · today' : ''))+'</div></div><div class="amt">'+rm(m.chip)+'</div><button class="chk'+(done?' on':'')+'" data-chipdone="'+esc(m.id)+'" data-k="'+k+'" aria-label="'+(done?'Mark not transferred':'Mark transferred')+'">'+CHECK+'</button></div>'; }
 function chipsDue(){ const t = today(), k = ym(t), nk = addMonths(k, 1); const out = [];
- S.members.filter(m => m.chip && m.chipDay).forEach(m => [k, nk].forEach(kk => { if (chipDone(m, kk)) return; const dd = diff(chipDue(m, kk)); if (dd <= 3 && dd >= -10) out.push([m, kk]); }));
+ S.members.filter(m => m.chip && m.chipDay).forEach(m => [k, nk].forEach(kk => { if (chipDone(m, kk) || kk < opening('home').k) return; const dd = diff(chipDue(m, kk)); if (dd <= 3 && dd >= -10) out.push([m, kk]); }));
  return out; }
 
 // Nafkah: the husband sets an amount and a day for his wife; once he ticks it paid, it counts as her income that month.
