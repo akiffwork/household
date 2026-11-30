@@ -1,0 +1,497 @@
+import { firebaseConfig, HOUSEHOLD } from './config.js';
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes'];
+const S = {}; COLS.forEach(c => S[c] = []);
+const mem = {};
+let db = null, mode = 'loading', loaded = false;
+const ui = { tab: 'home', money: 'budget', month: null, who: 'all', year: null, plan: 'calendar', calMonth: null, day: null, week: 0 };
+const MEALS = [['b','Breakfast'],['l','Lunch'],['d','Dinner']];
+// Starter dish ideas (Malaysian home cooking). ingredients feed the grocery list.
+const STARTER = [
+ ['Nasi lemak','b','beras, santan, ikan bilis, kacang tanah, timun, telur, cili kering'],['Roti canai & dhal','b','roti canai sejuk beku, dhal, bawang'],
+ ['Mee goreng mamak','b','mee kuning, taugeh, tauhu, telur, sawi'],['Bihun goreng','b','bihun, sawi, telur, lobak merah'],
+ ['Roti bakar & telur separuh masak','b','roti, telur, kaya, mentega'],['Oat, pisang & susu','b','oat, pisang, susu'],
+ ['Bubur ayam','b','beras, ayam, halia, daun bawang'],['Lontong','b','nasi impit, santan, kubis, lobak merah, tempe'],
+ ['Ayam masak merah','ld','ayam, tomato, cili kering, bawang besar, serai'],['Ikan bakar & air asam','ld','ikan kembung, limau nipis, cili, bawang merah'],
+ ['Sup ayam & sayur','ld','ayam, lobak merah, kentang, saderi'],['Kari ayam','ld','ayam, serbuk kari, kentang, santan'],
+ ['Daging masak hitam','ld','daging, kicap manis, bawang besar, halia'],['Sayur campur','ld','brokoli, lobak merah, cendawan, sos tiram'],
+ ['Telur dadar & bayam','ld','telur, bayam, bawang putih'],['Asam pedas ikan','ld','ikan pari, asam keping, bendi, tomato, daun kesum'],
+ ['Nasi goreng kampung','ld','beras, ikan bilis, kangkung, telur, cili'],['Spaghetti bolognese','ld','spaghetti, daging kisar, sos tomato, bawang besar'],
+ ['Tomyam campur','ld','udang, sotong, pes tomyam, cendawan, serai'],['Udang masak lemak cili api','ld','udang, santan, kunyit, cili api'],
+ ['Chicken chop','ld','ayam, kentang, sos lada hitam, kobis'],['Ikan goreng kunyit & sayur','ld','ikan selar, kunyit, sawi']];
+const AISLE_WORDS = [['Meat & fish',/ayam|daging|ikan|udang|sotong|chicken/],['Dairy & eggs',/telur|susu|mentega|keju/],['Rice, dry & tins',/beras|mee|bihun|spaghetti|oat|kicap|santan|serbuk|pes|asam|sos|roti|kaya|kacang|nasi impit|tepung|gula|minyak/]];
+const aisleFor = n => (AISLE_WORDS.find(([a,re]) => re.test(n.toLowerCase())) || ['Produce'])[0];
+const COLORS = ['#0a6a4f','#e39a00','#cc3b33','#3a6fd8','#8a4fc9','#d9587f','#2a9d8f','#6b7a2f'];
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const AISLES = ['Produce','Meat & fish','Dairy & eggs','Rice, dry & tins','Drinks & snacks','Household','Baby & kids','Other'];
+const KINDS = ['Bill','Loan','Insurance','Subscription','Rent','Other'];
+// Approximate LHDN personal relief caps (YA2025 list). Check hasil.gov.my before filing.
+const RELIEF = [
+ ['lifestyle','Lifestyle: books, phone, PC, internet',2500],['sports','Sports equipment, gym, classes',1000],
+ ['medself','Medical: self, spouse, child',10000],['medparent','Parents: medical and care',8000],
+ ['edu','Education fees (self)',7000],['childcare','Childcare / kindergarten fees',3000],
+ ['sspn','SSPN deposits (net)',8000],['breast','Breastfeeding equipment',1000],
+ ['epf','EPF and life insurance / takaful',7000],['eduins','Education and medical insurance',4000],
+ ['prs','PRS and deferred annuity',3000],['socso','SOCSO and EIS',350],['ev','EV charging, home composting',2500],
+ ['disab','Equipment for disabled family',6000],['donation','Donations, zakat, fitrah',0],['other','Other (keep for records)',0]];
+const RMAP = Object.fromEntries(RELIEF.map(r => [r[0], r]));
+
+/* ---------- dates & money ---------- */
+const iso = d => d.toLocaleDateString('en-CA');
+const today = () => iso(new Date());
+const pd = s => { const [y,m,d] = String(s).split('-').map(Number); return new Date(y, (m||1)-1, d||1); };
+const ym = s => String(s).slice(0,7);
+const addDays = (s,n) => { const d = pd(s); d.setDate(d.getDate()+n); return iso(d); };
+const addMonths = (k,n) => { const [y,m] = k.split('-').map(Number); const d = new Date(y, m-1+n, 1); return iso(d).slice(0,7); };
+const daysIn = k => { const [y,m] = k.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+const mLabel = k => pd(k+'-01').toLocaleDateString('en-MY',{month:'long',year:'numeric'});
+const dShort = s => pd(s).toLocaleDateString('en-MY',{day:'numeric',month:'short'});
+const diff = s => Math.round((pd(s) - pd(today()))/864e5);
+const rm = (n, dec) => 'RM ' + Number(n||0).toLocaleString('en-MY',{minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:0});
+const rm2 = n => rm(n, Math.round(n) !== Number(n));
+const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g,'')); return isFinite(n) ? Math.round(n*100)/100 : 0; };
+function dueLabel(s){ const n = diff(s); if (n < 0) return [n === -1 ? '1 day late' : (-n)+' days late','late']; if (n === 0) return ['Today','soon']; if (n === 1) return ['Tomorrow','soon']; if (n < 7) return [pd(s).toLocaleDateString('en-MY',{weekday:'long'}),'']; return [dShort(s),'']; }
+function nextDue(due, f){ const step = d => f === 'daily' ? addDays(d,1) : f === 'weekly' ? addDays(d,7) : f === 'biweekly' ? addDays(d,14) : (() => { const k = addMonths(ym(d),1); return k + '-' + String(Math.min(pd(due).getDate(), daysIn(k))).padStart(2,'0'); })(); let d = step(due); while (d <= today()) d = step(d); return d; }
+const FREQ = {once:'One-off',daily:'Every day',weekly:'Every week',biweekly:'Every 2 weeks',monthly:'Every month'};
+
+/* ---------- store: Firebase Firestore (offline-first), or this browser only in ?demo ---------- */
+const DEMO = new URLSearchParams(location.search).has('demo');
+const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+let FB = null, fs = null, auth = null, user = null;
+const P = c => FB.collection(fs, 'households', HOUSEHOLD, c);
+const D = (c, id) => FB.doc(fs, 'households', HOUSEHOLD, c, id);
+function lsLoad(c){ try { return JSON.parse(localStorage.getItem('rumah-demo:'+c) || '{}'); } catch(e) { return {}; } }
+function lsSave(c){ try { localStorage.setItem('rumah-demo:'+c, JSON.stringify(mem[c])); } catch(e) {} }
+function localEmit(c){ S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); render(); }
+function saveErr(e){ console.error(e); toast(e && e.code === 'permission-denied' ? 'Not saved: this Google account is not on the family list.' : e && e.code === 'resource-exhausted' ? 'Storage is full. Delete old receipts first.' : 'Could not save. Check your connection and try again.'); }
+// Writes show on screen at once and sync in the background (also when offline), so we never wait for the server.
+function guard(p){ p.catch(saveErr); return Promise.resolve(true); }
+const api = {
+ add(c,d){ if (fs) return guard(FB.addDoc(P(c), d)); const id = rid(); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ set(c,id,d){ if (fs) return guard(FB.setDoc(D(c,id), d)); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ upd(c,id,d){ if (fs) return guard(FB.updateDoc(D(c,id), d)); mem[c][id] = {...mem[c][id], ...d}; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ del(c,id){ if (fs) return guard(FB.deleteDoc(D(c,id))); delete mem[c][id]; lsSave(c); localEmit(c); return Promise.resolve(true); }
+};
+const strip = o => { const {id, ...r} = o; return JSON.parse(JSON.stringify(r)); };
+const settings = () => S.settings.find(s => s.id === 'home') || {};
+const member = id => S.members.find(m => m.id === id);
+function av(id, size){ const m = member(id); if (!m) return '<span class="av" style="background:var(--line);color:var(--muted)'+(size?';width:'+size+'px;height:'+size+'px':'')+'">?</span>'; return '<span class="av" title="'+esc(m.name)+'" style="background:'+esc(m.color||COLORS[0])+'">'+esc((m.name||'?').trim().charAt(0).toUpperCase())+'</span>'; }
+const mName = id => (member(id) || {}).name || 'Anyone';
+
+/* ---------- toast with undo ---------- */
+let tt;
+function toast(msg, undo){ const t = $('#toast'); t.innerHTML = '<span>'+esc(msg)+'</span>' + (undo ? '<button type="button">Undo</button>' : ''); t.hidden = false; if (undo) t.querySelector('button').onclick = () => { undo(); t.hidden = true; }; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 5000); }
+
+/* ---------- bottom sheet ---------- */
+let sheetSubmit = null;
+function openSheet({title, body, submit, onSubmit, onDelete}){
+ $('#sheetTitle').textContent = title; $('#sheetBody').innerHTML = body;
+ $('#sheetFoot').innerHTML = (onDelete ? '<button type="button" class="btn danger" id="sheetDel">Delete</button>' : '') + (submit ? '<button class="btn" id="sheetOk">'+esc(submit)+'</button>' : '');
+ sheetSubmit = onSubmit; $('#sheet').hidden = false;
+ if (onDelete) { const b = $('#sheetDel'); b.onclick = () => { if (b.dataset.arm) { closeSheet(); onDelete(); } else { b.dataset.arm = 1; b.textContent = 'Tap again to delete'; } }; }
+ const f = $('#sheetBody').querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file])'); if (f && matchMedia('(min-width:700px)').matches) f.focus();
+}
+function closeSheet(){ $('#sheet').hidden = true; sheetSubmit = null; }
+$('#sheetClose').onclick = closeSheet; $('#scrim').onclick = closeSheet;
+$('#sheetForm').addEventListener('submit', async e => { e.preventDefault(); if (!sheetSubmit) return; const f = e.target.elements; const ok = await sheetSubmit(f); if (ok !== false) closeSheet(); });
+const opt = (v, l, sel) => '<option value="'+esc(v)+'"'+(String(v) === String(sel) ? ' selected' : '')+'>'+esc(l)+'</option>';
+const memberOpts = (sel, anyone) => (anyone ? opt('', anyone, sel) : '') + S.members.map(m => opt(m.id, m.name, sel)).join('');
+const field = (label, html) => '<label>'+label+'</label>'+html;
+const inp = (name, val, attrs) => '<input name="'+name+'" value="'+esc(val ?? '')+'" '+(attrs||'')+'>';
+
+/* ---------- forms ---------- */
+function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; openSheet({title: c.id ? 'Edit chore' : 'New chore', submit: 'Save', body:
+ field('Chore', inp('title', c.title, 'required placeholder="e.g. Take out the rubbish" autocomplete="off"')) +
+ '<div class="two"><div>'+field('Who', '<select name="who">'+memberOpts(c.who,'Anyone')+'</select>')+'</div><div>'+field('Repeats', '<select name="freq">'+Object.entries(FREQ).map(([k,v]) => opt(k,v,c.freq)).join('')+'</select>')+'</div></div>' +
+ '<div class="two"><div>'+field('Next due', inp('due', c.due, 'type="date"'))+'</div><div>'+field('Points', inp('pts', c.pts, 'type="number" min="0" max="20" inputmode="numeric"'))+'</div></div>' +
+ '<label class="cb"><input type="checkbox" name="rotate" '+(c.rotate?'checked':'')+'> Take turns: pass to the next person when done</label>',
+ onDelete: c.id ? () => { const prev = strip(c); api.del('chores', c.id); toast('Chore deleted', () => api.set('chores', c.id, prev)); } : null,
+ onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked}; if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } }); }
+
+function completeChore(c){
+ const prev = strip(c); const by = c.who || ''; const done = [...(c.done||[]), {d: today(), by}].slice(-40);
+ if (c.freq === 'once') api.upd('chores', c.id, {doneAt: today(), done});
+ else { let who = c.who; if (c.rotate && S.members.length) { const i = S.members.findIndex(m => m.id === c.who); who = S.members[(i+1) % S.members.length].id; } api.upd('chores', c.id, {due: nextDue(c.due || today(), c.freq), done, who}); }
+ toast((member(by) ? member(by).name + ' did ' : 'Done: ') + c.title, () => api.set('chores', c.id, prev));
+}
+
+function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; if (!S.cats.length) { catsForm(); toast('Add a budget category first'); return; } openSheet({title: x.id ? 'Edit spending' : 'Add spending', submit:'Save', body:
+ '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required placeholder="0.00"'))+'</div><div>'+field('Date', inp('date', x.date, 'type="date"'))+'</div></div>' +
+ field('Category', '<select name="cat">'+S.cats.map(c => opt(c.id, c.name, x.cat)).join('')+'</select>') +
+ field('What for', inp('note', x.note, 'placeholder="e.g. Lotus\'s weekly shop" autocomplete="off"')) +
+ field('Paid by', '<select name="who">'+memberOpts(x.who,'Not set')+'</select>'),
+ onDelete: x.id ? () => { const prev = strip(x); api.del('spend', x.id); toast('Removed', () => api.set('spend', x.id, prev)); } : null,
+ onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, note: f.note.value.trim(), who: f.who.value}; if (x.id) api.upd('spend', x.id, d); else api.add('spend', {...d, ex:false}); } }); }
+
+function catsForm(){ const rows = S.cats.map(c => '<div class="two" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)"><input name="n_'+esc(c.id)+'" value="'+esc(c.name)+'" aria-label="Category name"><input name="l_'+esc(c.id)+'" value="'+esc(c.limit)+'" inputmode="decimal" aria-label="Monthly limit"></div>').join('<div style="height:8px"></div>');
+ openSheet({title:'Budget categories', submit:'Save', body:
+ (S.cats.length ? '<p class="note">Name and monthly limit (RM). Clear a name to remove it.</p>' + rows : '<p class="note">No categories yet. Start with a typical Malaysian family set and change the limits, or add your own.</p><button type="button" class="btn ghost" id="typCats" style="width:100%;margin-top:10px">Add typical categories</button>') +
+ field('Add a category', '<div class="two" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)">'+inp('newn','','placeholder="e.g. Kids\' school"')+inp('newl','','inputmode="decimal" placeholder="Limit"')+'</div>'),
+ onSubmit: f => { S.cats.forEach(c => { const n = f['n_'+c.id].value.trim(), l = num(f['l_'+c.id].value); if (!n) api.del('cats', c.id); else if (n !== c.name || l !== c.limit) api.upd('cats', c.id, {name:n, limit:l}); }); const nn = f.newn.value.trim(); if (nn) api.add('cats', {name: nn, limit: num(f.newl.value), order: S.cats.length, ex:false}); } });
+ const t = $('#typCats'); if (t) t.onclick = () => { TYPICAL.forEach((c,i) => api.add('cats', {name:c[0], limit:c[1], order:i, ex:false})); closeSheet(); toast('Added 8 categories. Limits are starting guesses.'); };
+}
+const TYPICAL = [['Groceries',1200],['Eating out',500],['Petrol & tolls',450],['Utilities top-ups',150],['Kids & school',400],['Health',200],['Personal & clothes',300],['Other',300]];
+
+function billForm(b){ b = b || {kind:'Bill', day: 1}; openSheet({title: b.id ? 'Edit commitment' : 'New commitment', submit:'Save', body:
+ field('Name', inp('name', b.name, 'required placeholder="e.g. TNB electricity, car loan" autocomplete="off"')) +
+ '<div class="two"><div>'+field('Monthly amount (RM)', inp('amt', b.amt, 'inputmode="decimal" placeholder="0.00"'))+'</div><div>'+field('Due day of month', inp('day', b.day, 'type="number" min="1" max="31" inputmode="numeric"'))+'</div></div>' +
+ '<div class="two"><div>'+field('Type', '<select name="kind">'+KINDS.map(k => opt(k,k,b.kind)).join('')+'</select>')+'</div><div>'+field('Last payment (optional)', inp('ends', b.ends, 'type="month"'))+'</div></div>' +
+ '<div class="two"><div>'+field('Who pays', '<select name="who">'+memberOpts(b.who,'Not set')+'</select>')+'</div><div>'+field('Remind me', '<select name="remind">'+[[0,'On the day'],[1,'1 day before'],[3,'3 days before'],[5,'5 days before'],[7,'1 week before']].map(([v,l]) => opt(v,l,b.remind ?? 3)).join('')+'</select>')+'</div></div>' +
+ '<p class="note">For loans, set the last payment month to see how many months are left. Amounts that change, like TNB, can be your usual figure.</p>',
+ onDelete: b.id ? () => { const prev = strip(b); api.del('bills', b.id); toast('Removed', () => api.set('bills', b.id, prev)); } : null,
+ onSubmit: f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, amt: num(f.amt.value), day: Math.min(31, Math.max(1, parseInt(f.day.value)||1)), kind: f.kind.value, ends: f.ends.value, who: f.who.value, remind: +f.remind.value}; if (b.id) api.upd('bills', b.id, d); else api.add('bills', {...d, paid:{}, ex:false}); } }); }
+
+function goalForm(g){ g = g || {saved:0}; openSheet({title: g.id ? 'Edit goal' : 'New savings goal', submit:'Save', body:
+ field('Saving for', inp('name', g.name, 'required placeholder="e.g. Emergency fund, Raya, Umrah" autocomplete="off"')) +
+ '<div class="two"><div>'+field('Target (RM)', inp('target', g.target, 'inputmode="decimal"'))+'</div><div>'+field('Saved so far (RM)', inp('saved', g.saved, 'inputmode="decimal"'))+'</div></div>' +
+ field('Reach it by (optional)', inp('by', g.by, 'type="month"')) + field('Kept where (optional)', inp('where', g.where, 'placeholder="e.g. ASB, Tabung Haji, FD"')),
+ onDelete: g.id ? () => { const prev = strip(g); api.del('goals', g.id); toast('Goal removed', () => api.set('goals', g.id, prev)); } : null,
+ onSubmit: f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, target: num(f.target.value), saved: num(f.saved.value), by: f.by.value, where: f.where.value.trim()}; if (g.id) api.upd('goals', g.id, d); else api.add('goals', {...d, log:[], ex:false}); } }); }
+
+function depositForm(g){ openSheet({title:'Add to ' + g.name, submit:'Add', body:
+ field('Amount (RM)', inp('amt','','inputmode="decimal" required placeholder="0.00"')) + '<label class="cb"><input type="checkbox" name="wd"> This is a withdrawal</label>',
+ onSubmit: f => { let a = num(f.amt.value); if (!a) { f.amt.focus(); return false; } if (f.wd.checked) a = -a; const prev = strip(g); api.upd('goals', g.id, {saved: Math.max(0, Math.round(((g.saved||0)+a)*100)/100), log: [...(g.log||[]), {d: today(), a}].slice(-60)}); toast((a > 0 ? 'Added ' : 'Took out ') + rm2(Math.abs(a)), () => api.set('goals', g.id, prev)); } }); }
+
+function groceryForm(x){ openSheet({title:'Edit item', submit:'Save', body:
+ field('Item', inp('name', x.name, 'required')) + '<div class="two"><div>'+field('How much', inp('qty', x.qty, 'placeholder="e.g. 2 pack, 10kg"'))+'</div><div>'+field('Aisle', '<select name="aisle">'+AISLES.map(a => opt(a,a,x.aisle)).join('')+'</select>')+'</div></div>' +
+ field('Status', '<select name="st">'+opt('need','Need to buy',x.st)+opt('low','Running low',x.st)+opt('ok','Have at home',x.st)+'</select>'),
+ onDelete: () => { const prev = strip(x); api.del('groceries', x.id); toast('Removed', () => api.set('groceries', x.id, prev)); },
+ onSubmit: f => { const name = f.name.value.trim(); if (!name) return false; api.upd('groceries', x.id, {name, qty: f.qty.value.trim(), aisle: f.aisle.value, st: f.st.value}); } }); }
+
+/* ---------- receipt files: shrunk on the phone, stored in Firestore in chunks (works offline) ---------- */
+const CH = 700000, MAXB = 4500000;
+const fileUrls = new Map(), demoFiles = new Map();
+const safeUrl = u => /^https:\/\//.test(String(u||'')) ? String(u) : '';
+const dataUrl = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsDataURL(blob); });
+const loadImg = blob => new Promise((ok, no) => { const u = URL.createObjectURL(blob); const i = new Image(); i.onload = () => { ok(i); setTimeout(() => URL.revokeObjectURL(u), 1000); }; i.onerror = () => { URL.revokeObjectURL(u); no({code:'unsupported_type'}); }; i.src = u; });
+async function shrink(img, max, q){ const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth*sc); c.height = Math.round(img.naturalHeight*sc); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img, 0, 0, c.width, c.height); return new Promise(ok => c.toBlob(ok, 'image/jpeg', q)); }
+async function prepFile(file){ const type = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : '');
+ if (type === 'application/pdf') { if (file.size > MAXB) throw {code:'too_large'}; return {blob: file, type, thumb: ''}; }
+ if (!type.startsWith('image/')) throw {code:'unsupported_type'};
+ const img = await loadImg(file); let blob = await shrink(img, 2000, .82); if (blob.size > MAXB) blob = await shrink(img, 1400, .7);
+ return {blob, type: 'image/jpeg', thumb: await dataUrl(await shrink(img, 160, .7))}; }
+async function putFile(blob, type, name, thumb){ const id = rid();
+ if (!fs) { demoFiles.set(id, blob); return {id, type, name, n: 0, thumb}; }
+ const b64 = (await dataUrl(blob)).split(',')[1]; const n = Math.ceil(b64.length / CH); const b = FB.writeBatch(fs);
+ for (let i = 0; i < n; i++) b.set(D('files', id + '_' + i), {d: b64.slice(i*CH, (i+1)*CH), i, n});
+ guard(b.commit()); fileUrls.set(id, URL.createObjectURL(blob)); return {id, type, name, n, thumb}; }
+async function getFileUrl(f){ if (!f || !f.id) return ''; if (fileUrls.has(f.id)) return fileUrls.get(f.id);
+ let blob = demoFiles.get(f.id);
+ if (!blob && fs) { const parts = []; for (let i = 0; i < (f.n||0); i++) { const s = await FB.getDoc(D('files', f.id + '_' + i)); if (!s.exists()) throw {code:'missing'}; parts.push(s.data().d); }
+  const bin = atob(parts.join('')); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); blob = new Blob([u8], {type: f.type}); }
+ if (!blob) return ''; const u = URL.createObjectURL(blob); fileUrls.set(f.id, u); return u; }
+function delFile(f){ if (!f || !f.id) return; if (!fs) { demoFiles.delete(f.id); return; } for (let i = 0; i < (f.n||0); i++) guard(FB.deleteDoc(D('files', f.id + '_' + i))); }
+function fileName(r){ return ((r.date || '') + ' ' + (r.merchant || (RMAP[r.cat] || RMAP.other)[1]) + ' RM' + r.amt).replace(/[\\/:*?"<>|]/g, '-').slice(0, 120) + (String(r.file.type) === 'application/pdf' ? '.pdf' : '.jpg'); }
+// Share sheet on phones (pick Google Drive, WhatsApp, Files...), download elsewhere.
+async function shareFile(r){ try { const u = await getFileUrl(r.file); const blob = await (await fetch(u)).blob(); const file = new File([blob], fileName(r), {type: r.file.type});
+ if (navigator.canShare && navigator.canShare({files: [file]})) { try { await navigator.share({files: [file], title: file.name}); } catch(e) {} return; }
+ const a = document.createElement('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); } catch(e) { toast('Could not open the file. Go online once so it can download.'); } }
+
+function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
+ openSheet({title: r.id ? 'Tax receipt' : 'Add tax receipt', submit: r.id ? 'Save' : 'Save receipt', body:
+ (r.file ? '<div style="margin:4px 0 8px">'+(String(r.file.type).startsWith('image/') ? '<a id="rOpen" href="#" ><img id="rImg" src="'+esc(r.file.thumb||'')+'" alt="Receipt" style="max-height:260px;min-width:80px;border-radius:12px;background:var(--card)"></a>' : '<button type="button" class="btn ghost" id="rOpenPdf">Open '+esc(r.file.name || 'PDF')+'</button>')+'</div><p style="margin:0 0 6px"><button type="button" class="link" id="rShare">Save or share this receipt (Google Drive, WhatsApp...)</button></p>' : '') +
+ (r.drive && safeUrl(r.drive.url) ? '<p style="margin:0 0 6px"><a class="link" href="'+esc(safeUrl(r.drive.url))+'" target="_blank" rel="noopener">Open the copy in Google Drive</a></p>' : '') +
+ field(r.file ? 'Replace photo or PDF' : 'Photo or PDF of the receipt', '<input type="file" name="file" accept="image/*,application/pdf">') +
+ '<div class="two"><div>'+field('Amount (RM)', inp('amt', r.amt, 'inputmode="decimal" required placeholder="0.00"'))+'</div><div>'+field('Date', inp('date', r.date, 'type="date"'))+'</div></div>' +
+ field('Relief category', '<select name="cat">'+RELIEF.map(x => opt(x[0], x[1], r.cat)).join('')+'</select>') +
+ field('Shop or provider', inp('merchant', r.merchant, 'placeholder="e.g. Popular, Klinik Mediviron" autocomplete="off"')) +
+ field('Claimed by', '<select name="who">'+memberOpts(r.who,'Not set')+'</select>') + '<div id="upmsg" class="note"></div>',
+ onDelete: r.id ? () => { api.del('tax', r.id); delFile(r.file); toast('Receipt deleted'); } : null,
+ onSubmit: async f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, merchant: f.merchant.value.trim(), who: f.who.value};
+  const file = f.file && f.file.files[0];
+  if (file) { $('#upmsg').textContent = 'Preparing ' + file.name + '...'; $('#sheetOk').disabled = true;
+   try { const p = await prepFile(file); d.file = await putFile(p.blob, p.type, file.name, p.thumb); if (r.file) delFile(r.file); }
+   catch(e) { $('#sheetOk').disabled = false; $('#upmsg').textContent = e && e.code === 'too_large' ? 'That PDF is over 4.5 MB. Try a photo of it instead.' : e && e.code === 'unsupported_type' ? 'Use a photo (JPG, PNG) or a PDF.' : 'Could not read that file. Try again.'; return false; } }
+  if (r.id) api.upd('tax', r.id, d); else api.set('tax', rid(), {...d, ex:false}); toast('Receipt saved'); } });
+ if (r.file) { const show = async () => { try { return await getFileUrl(r.file); } catch(e) { toast('This receipt has not downloaded yet. Go online once.'); return ''; } };
+  const img = $('#rImg'); if (img) show().then(u => { if (u && $('#rImg') === img) img.src = u; });
+  const ro = $('#rOpen'); if (ro) ro.onclick = async e => { e.preventDefault(); const u = await show(); if (u) window.open(u, '_blank'); };
+  const rp = $('#rOpenPdf'); if (rp) rp.onclick = async () => { const u = await show(); if (u) window.open(u, '_blank'); };
+  $('#rShare').onclick = () => shareFile(r); } }
+
+function settingsForm(){ const s = settings();
+ openSheet({title:'Household', submit:'Save', body:
+ field('Household name', inp('hname', s.name, 'placeholder="e.g. Rumah Akeep"')) +
+ field('Monthly take-home income (RM)', inp('income', s.income, 'inputmode="decimal" placeholder="After EPF, SOCSO and PCB"')) +
+ '<label>Family members</label>' + (S.members.length ? S.members.map(m => '<div class="row">'+av(m.id)+'<div class="main"><input name="mn_'+esc(m.id)+'" value="'+esc(m.name)+'" aria-label="Name"></div><button type="button" class="link" data-rm="'+esc(m.id)+'" style="color:var(--chili)">Remove</button></div>').join('') : '<p class="note">Nobody added yet.</p>') +
+ field('Add someone', '<div class="two" style="grid-template-columns:minmax(0,1fr) auto">'+inp('newm','','placeholder="Name" autocomplete="off"')+'<button type="button" class="btn" id="addm">Add</button></div>') +
+ '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
+ '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
+ field('Google Drive folder for receipts (optional link)', inp('drive', (s.drive||{}).url, 'type="url" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"')) +
+ '<p class="note">'+(user ? 'Signed in as '+esc(user.email)+'. Everything syncs between your phones and works offline. <button type="button" class="link" data-act="signout">Sign out</button>' : 'Demo mode: changes stay in this browser only.')+'</p>' +
+ '<p class="note">To install: open this page in Chrome on Android and tap Install app (or menu, Add to Home screen). On iPhone, open it in Safari, tap Share, then Add to Home Screen.</p>',
+ onSubmit: f => { S.members.forEach(m => { const el = f['mn_'+m.id]; const n = el && el.value.trim(); if (n && n !== m.name) api.upd('members', m.id, {name: n}); }); addMember(f); const dv = safeUrl(f.drive.value.trim()); api.set('settings', 'home', {...strip(settings()), name: f.hname.value.trim(), income: num(f.income.value), drive: {...(settings().drive||{}), url: dv}}); } });
+ const f = $('#sheetForm').elements;
+ $('#addm').onclick = () => { addMember(f); setTimeout(settingsForm, 60); };
+ document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
+ $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
+ $('#exClear').onclick = () => { COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => api.del(c, x.id))); closeSheet(); toast('Example data removed'); };
+}
+function addMember(f){ const n = f.newm.value.trim(); if (!n) return; const c = [...f.mc].find(r => r.checked); api.add('members', {name: n, color: c ? c.value : COLORS[0], ex:false}); f.newm.value = ''; }
+
+/* ---------- views ---------- */
+const activeBills = k => S.bills.filter(b => !b.ends || b.ends >= k);
+const monthSpend = k => S.spend.filter(x => ym(x.date) === k);
+const sum = (a, f) => a.reduce((t, x) => t + (Number(f ? f(x) : x) || 0), 0);
+const choreOpen = c => !(c.freq === 'once' && c.doneAt);
+const sortChores = a => a.slice().sort((x,y) => (x.due||'').localeCompare(y.due||''));
+function choreRow(c){ const [l, cls] = c.freq === 'once' && c.doneAt ? ['Done '+dShort(c.doneAt),'ok'] : dueLabel(c.due || today());
+ return '<div class="row">'+av(c.who)+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(mName(c.who))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
+function billDue(b, k){ return k + '-' + String(Math.min(b.day||1, daysIn(k))).padStart(2,'0'); }
+function billRow(b, k){ const paid = b.paid && b.paid[k]; const due = billDue(b, k); const n = diff(due);
+ const [l, cls] = paid ? ['Paid','ok'] : n < 0 ? ['Late','late'] : n <= 7 ? [n === 0 ? 'Due today' : 'Due '+dShort(due),'soon'] : ['Due '+dShort(due),''];
+ let left = ''; if (b.ends) { const [ey,em] = b.ends.split('-').map(Number), [cy,cm] = k.split('-').map(Number); const ml = (ey*12+em) - (cy*12+cm) + 1; left = ml > 0 ? ' · ' + ml + ' month' + (ml === 1 ? '' : 's') + ' left' : ''; }
+ return '<div class="row"><div class="main" data-edit-bill="'+esc(b.id)+'"><div class="t">'+esc(b.name)+'</div><div class="m">'+esc(b.kind||'Bill')+left+(b.who ? ' · '+esc(mName(b.who)) : '')+'</div></div><div style="text-align:right"><div class="amt">'+rm2(b.amt)+'</div><span class="tag '+cls+'">'+esc(l)+'</span></div><button class="chk'+(paid?' on':'')+'" data-paid="'+esc(b.id)+'" data-k="'+k+'" aria-label="'+(paid?'Mark unpaid':'Mark paid')+'">'+CHECK+'</button></div>'; }
+const empty = (t, s, btn, act) => '<div class="empty"><b>'+t+'</b>'+s+(btn ? '<div style="margin-top:12px"><button class="btn" data-act="'+act+'">'+btn+'</button></div>' : '')+'</div>';
+
+function moneyHeader(k){ const s = settings(); const inc = Number(s.income)||0; const bills = sum(activeBills(k), b => b.amt); const spent = sum(monthSpend(k), x => x.amt); const left = inc - bills - spent;
+ if (!inc) return '<div class="hero"><div class="lab">'+esc(mLabel(k))+'</div><div class="big">'+rm(bills+spent)+'</div><div class="lab">out so far: '+rm(bills)+' in commitments, '+rm(spent)+' spent. <button class="link" data-act="settings" style="color:var(--onP);text-decoration:underline">Add your income</button> to see what is left.</div></div>';
+ const w = v => Math.max(0, Math.min(100, v/inc*100)).toFixed(1)+'%';
+ return '<div class="hero"><div class="lab">Left for '+esc(mLabel(k))+'</div><div class="big">'+(left < 0 ? '−' : '')+rm(Math.abs(left))+'</div>' +
+ '<div class="mbar" role="img" aria-label="Income split"><i style="width:'+w(bills)+';background:#ffc23d"></i><i style="width:'+w(spent)+';background:#ff8f6b"></i><i style="flex:1;background:rgba(255,255,255,.55)"></i></div>' +
+ '<div class="legend"><span><b style="background:#ffc23d"></b>Commitments '+rm(bills)+'</span><span><b style="background:#ff8f6b"></b>Spent '+rm(spent)+'</span><span><b style="background:rgba(255,255,255,.55)"></b>Income '+rm(inc)+'</span></div></div>'; }
+
+function vHome(){ const k = ym(today()); const t = today();
+ const due = sortChores(S.chores.filter(c => choreOpen(c) && (c.due||t) <= t));
+ const soon = sortChores(S.chores.filter(c => choreOpen(c) && c.due > t && diff(c.due) <= 2));
+ const nk = addMonths(k,1); const upcoming = [...activeBills(k).map(b => [b,k]), ...activeBills(nk).map(b => [b,nk])].filter(([b,kk]) => !(b.paid && b.paid[kk]) && diff(billDue(b,kk)) <= (b.remind ?? 3) && (kk === k || diff(billDue(b,kk)) >= 0)).sort((a,b) => billDue(a[0],a[1]).localeCompare(billDue(b[0],b[1])));
+ const need = S.groceries.filter(g => g.st !== 'ok');
+ let h = '';
+ if (!S.members.length) h += '<div class="card"><h3>Set up your household</h3><p class="note" style="margin:0 0 12px">Add who lives here so chores and receipts can be assigned. Or fill the app with example data to look around first.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="settings">Add family members</button><button class="btn ghost" data-act="examples">Show example data</button></div></div>';
+ h += '<div class="homegrid"><div>';
+ h += '<div class="card"><h3>Chores today <a href="#chores">All chores</a></h3>' + (due.length ? due.map(choreRow).join('') : '<div class="m" style="color:var(--muted)">Nothing due today.' + (S.chores.length ? '' : ' <button class="link" data-act="chore">Add a chore</button>') + '</div>') + (soon.length ? '<details style="margin-top:6px"><summary>Next 2 days ('+soon.length+')</summary>'+soon.map(choreRow).join('')+'</details>' : '') + '</div>';
+ h += '<div class="card"><h3>Shopping list <a href="#groceries">Open</a></h3>' + (need.length ? '<div style="font-size:15px">'+need.slice(0,8).map(g => '<span class="tag '+(g.st==='low'?'soon':'')+'" style="display:inline-block;margin:0 6px 6px 0;font-size:13px">'+esc(g.name)+'</span>').join('')+(need.length > 8 ? '<span class="m"> and '+(need.length-8)+' more</span>' : '')+'</div>' : '<div class="m" style="color:var(--muted)">Nothing to buy.</div>') + '</div>';
+ h += '</div><div>';
+ h += '<div class="card"><h3>Bill reminders <a href="#money" data-money="bills">All</a></h3>' + (upcoming.length ? upcoming.map(([b,kk]) => billRow(b,kk)).join('') : '<div class="m" style="color:var(--muted)">Nothing to pay right now. Each bill shows up here a few days before it is due.</div>') + '</div>';
+ const tm = S.meals.find(m => m.id === t) || {}; const ev = agenda(t, 7);
+ h += '<div class="card"><h3>Coming up <a href="#plan" data-plan="calendar">Calendar</a></h3>' + (ev.length ? ev.slice(0,5).map(x => agendaRow(x)).join('') : '<div class="m" style="color:var(--muted)">Nothing on the calendar this week. <button class="link" data-act="event">Add an event</button></div>') + '</div>';
+ h += '<div class="card"><h3>Today\'s meals <a href="#plan" data-plan="meals">Menu</a></h3>' + MEALS.map(([k2,l]) => '<button class="slot" data-meal="'+t+'|'+k2+'"><span class="k">'+l+'</span><span class="v'+(tm[k2]?'':' none')+'">'+esc(tm[k2] || 'Not planned')+'</span></button>').join('') + '</div>';
+ h += '<div class="card"><h3>Savings <a href="#money" data-money="savings">All</a></h3>' + (S.goals.length ? S.goals.map(g => { const p = g.target ? Math.min(100, (g.saved||0)/g.target*100) : 0; return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(g.name)+'</b><span class="amt">'+rm(g.saved)+' <span class="m">of '+rm(g.target)+'</span></span></div><div class="bar"><i style="width:'+p.toFixed(1)+'%"></i></div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">No goals yet. <button class="link" data-act="goal">Start one</button></div>') + '</div>';
+ h += '</div></div>';
+ return h; }
+
+function vChores(){ const t = today(); const list = S.chores.filter(c => ui.who === 'all' || c.who === ui.who || (ui.who === '' && !c.who));
+ const late = sortChores(list.filter(c => choreOpen(c) && c.due < t)), now = list.filter(c => choreOpen(c) && c.due === t), next = sortChores(list.filter(c => choreOpen(c) && c.due > t)), done = list.filter(c => !choreOpen(c));
+ const mon = addDays(t, -((pd(t).getDay()+6)%7)); const pts = {}; S.chores.forEach(c => (c.done||[]).forEach(e => { if (e.d >= mon) pts[e.by||''] = (pts[e.by||''] || 0) + (Number(c.pts)||0); }));
+ let h = '<div class="chips"><button class="chip'+(ui.who==='all'?' on':'')+'" data-who="all">Everyone</button>'+S.members.map(m => '<button class="chip'+(ui.who===m.id?' on':'')+'" data-who="'+esc(m.id)+'">'+av(m.id)+esc(m.name)+'</button>').join('')+'</div>';
+ if (S.members.length) h += '<div class="card"><h3>Points this week <span class="m">since Monday</span></h3><div class="board">'+S.members.map(m => '<div>'+av(m.id)+'<div><div class="v">'+(pts[m.id]||0)+'</div><div class="m">'+esc(m.name)+'</div></div></div>').join('')+'</div></div>';
+ if (!list.length) return h + '<div class="card">'+empty('No chores yet', 'Add jobs like washing dishes or taking out the rubbish, give them to someone, and choose how often they repeat.', 'Add a chore', 'chore')+'</div>';
+ const sec = (title, a) => a.length ? '<div class="card"><h3>'+title+' <span class="m">'+a.length+'</span></h3>'+a.map(choreRow).join('')+'</div>' : '';
+ return h + sec('Late', late) + sec('Today', now) + sec('Coming up', next) + (done.length ? '<details class="card"><summary>Finished one-off chores ('+done.length+')</summary>'+done.map(choreRow).join('')+'</details>' : ''); }
+
+function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','Budget'],['bills','Commitments'],['savings','Savings']].map(([v,l]) => '<button class="'+(ui.money===v?'on':'')+'" data-money="'+v+'">'+l+'</button>').join('')+'</div>';
+ if (ui.money !== 'savings') h += '<div class="mnav"><button data-mo="-1" aria-label="Previous month">‹</button><b>'+esc(mLabel(k))+'</b><button data-mo="1" aria-label="Next month">›</button></div>';
+ if (ui.money === 'budget') { const sp = monthSpend(k); const cats = S.cats.slice().sort((a,b) => (a.order||0)-(b.order||0)); const lim = sum(cats, c => c.limit), tot = sum(sp, x => x.amt);
+  h += '<div class="stats"><div class="stat"><div class="l">Spent</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Budget</div><div class="v">'+rm(lim)+'</div></div><div class="stat"><div class="l">'+(lim-tot<0?'Over by':'Left')+'</div><div class="v" style="color:'+(lim-tot<0?'var(--chili)':'var(--pandan)')+'">'+rm(Math.abs(lim-tot))+'</div></div></div>';
+  if (!cats.length) return h + '<div class="card">'+empty('Set your monthly budget', 'Make categories like groceries and petrol with a monthly limit, then log spending as it happens.', 'Set up categories', 'cats')+'</div>';
+  h += '<div class="card"><h3>By category <button class="link" data-act="cats">Edit limits</button></h3>' + cats.map(c => { const s = sum(sp.filter(x => x.cat === c.id), x => x.amt); const p = c.limit ? s/c.limit*100 : 0; return '<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(c.name)+'</b><span class="amt">'+rm(s)+' <span class="m">/ '+rm(c.limit)+'</span></span></div><div class="bar"><i class="'+(p>100?'over':p>85?'warn':'')+'" style="width:'+Math.min(100,p).toFixed(1)+'%"></i></div></div>'; }).join('') + '</div>';
+  const rows = sp.slice().sort((a,b) => b.date.localeCompare(a.date));
+  h += '<div class="card"><h3>Spending <span class="m">'+rows.length+' items</span></h3>' + (rows.length ? rows.map(x => { const c = S.cats.find(c => c.id === x.cat); return '<div class="row"><div class="main" data-edit-spend="'+esc(x.id)+'"><div class="t">'+esc(x.note || (c ? c.name : 'Spending'))+'</div><div class="m">'+esc(dShort(x.date))+' · '+esc(c ? c.name : 'No category')+(x.who ? ' · '+esc(mName(x.who)) : '')+'</div></div><div class="amt">'+rm2(x.amt)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">Nothing logged this month. Tap + to add.</div>') + '</div>';
+ }
+ if (ui.money === 'bills') { const bl = activeBills(k).sort((a,b) => (a.day||0)-(b.day||0)); const tot = sum(bl, b => b.amt), paid = sum(bl.filter(b => b.paid && b.paid[k]), b => b.amt); const inc = Number(settings().income)||0; const loans = sum(bl.filter(b => b.kind === 'Loan'), b => b.amt);
+  h += '<div class="stats"><div class="stat"><div class="l">Each month</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Still to pay</div><div class="v">'+rm(tot-paid)+'</div></div>'+(inc ? '<div class="stat"><div class="l">Loans vs income</div><div class="v" style="color:'+(loans/inc>.6?'var(--chili)':'inherit')+'">'+Math.round(loans/inc*100)+'%</div></div>' : '')+'</div>';
+  h += bl.length ? '<div class="card"><h3>'+esc(mLabel(k))+' <span class="m">tick when paid</span></h3>'+bl.map(b => billRow(b,k)).join('')+'</div>' + (inc ? '<p class="note">Loans vs income is a rough debt service ratio. Banks look at gross income and their own rules, so treat it as a guide.</p>' : '') : '<div class="card">'+empty('No commitments yet', 'Add monthly bills, loans, insurance and subscriptions. Tick each one when it is paid and the app reminds you on Home.', 'Add a commitment', 'bill')+'</div>';
+ }
+ if (ui.money === 'savings') { const tot = sum(S.goals, g => g.saved);
+  h += '<div class="stats"><div class="stat"><div class="l">Saved in all goals</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Goals</div><div class="v">'+S.goals.length+'</div></div></div>';
+  h += S.goals.length ? S.goals.map(g => { const p = g.target ? Math.min(100, (g.saved||0)/g.target*100) : 0; let pace = ''; if (g.by && g.target > g.saved) { const [y,m] = g.by.split('-').map(Number), [cy,cm] = ym(today()).split('-').map(Number); const ml = (y*12+m) - (cy*12+cm); pace = ml > 0 ? rm(Math.ceil((g.target-g.saved)/ml)) + ' a month to reach it by ' + mLabel(g.by) : 'Target date has passed'; } else if (g.target && g.saved >= g.target) pace = 'Goal reached';
+   return '<div class="card"><h3 style="margin-bottom:2px">'+esc(g.name)+' <button class="link" data-edit-goal="'+esc(g.id)+'">Edit</button></h3>'+(g.where ? '<div class="m" style="color:var(--muted)">'+esc(g.where)+'</div>' : '')+'<div style="display:flex;align-items:baseline;gap:8px;margin-top:8px"><span style="font-size:28px;font-weight:800;letter-spacing:-.02em">'+rm(g.saved)+'</span><span class="m" style="color:var(--muted)">of '+rm(g.target)+' · '+Math.round(p)+'%</span></div><div class="bar" style="height:14px"><i style="width:'+p.toFixed(1)+'%"></i></div><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap"><span class="m" style="color:var(--muted)">'+esc(pace)+'</span><button class="btn" data-dep="'+esc(g.id)+'">Add money</button></div></div>'; }).join('') : '<div class="card">'+empty('No savings goals yet', 'Set a target like an emergency fund, Raya or a family trip, and record what you put in.', 'Start a goal', 'goal')+'</div>';
+ }
+ return h; }
+
+function vGroceries(){ const need = S.groceries.filter(g => g.st !== 'ok'), have = S.groceries.filter(g => g.st === 'ok');
+ let h = '<form class="qa" id="gAdd"><input id="gName" placeholder="Add an item, e.g. telur" autocomplete="off" aria-label="Item"><select id="gAisle" aria-label="Aisle">'+AISLES.map(a => opt(a,a,ui.aisle||'Other')).join('')+'</select><button class="btn">Add</button></form>';
+ h += '<div class="card"><h3>To buy <span style="display:flex;gap:14px"><span class="m">'+need.length+'</span>'+(need.length ? '<button class="link" data-act="copylist">Copy list</button>' : '')+'</span></h3>';
+ if (!need.length) h += '<div class="m" style="color:var(--muted)">All stocked up. Add items above, or tap anything under "At home" when it runs out.</div>';
+ AISLES.forEach(a => { const it = need.filter(g => (g.aisle||'Other') === a); if (!it.length) return; h += '<div class="m" style="color:var(--muted);font-weight:700;margin-top:10px">'+esc(a)+'</div>' + it.map(g => '<div class="row"><button class="chk" data-bought="'+esc(g.id)+'" aria-label="Bought">'+CHECK+'</button><div class="main" data-edit-g="'+esc(g.id)+'"><div class="t">'+esc(g.name)+'</div>'+(g.qty ? '<div class="m">'+esc(g.qty)+'</div>' : '')+'</div>'+(g.st === 'low' ? '<span class="tag soon">Running low</span>' : '')+'</div>').join(''); });
+ h += '</div>';
+ h += '<details class="card"'+(need.length ? '' : ' open')+'><summary>At home ('+have.length+')</summary><p class="note">Tap an item when it runs out to put it back on the list.</p><div style="margin-top:8px">'+have.map(g => '<button class="chip" data-need="'+esc(g.id)+'" style="margin:0 6px 8px 0">'+esc(g.name)+'</button>').join('')+'</div></details>';
+ return h; }
+
+function vTax(){ const years = [...new Set([new Date().getFullYear(), ...S.tax.map(r => +String(r.date).slice(0,4))])].sort((a,b) => b-a); const y = ui.year || years[0];
+ const rs = S.tax.filter(r => String(r.date).startsWith(y)); const tot = sum(rs, r => r.amt);
+ let h = '<div class="chips">'+years.map(x => '<button class="chip'+(x===y?' on':'')+'" data-year="'+x+'">'+x+'</button>').join('')+'</div>';
+ h += '<div class="stats"><div class="stat"><div class="l">Receipts in '+y+'</div><div class="v">'+rs.length+'</div></div><div class="stat"><div class="l">Total spent</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Claimable, about</div><div class="v">'+rm(sum(RELIEF, r => { const s = sum(rs.filter(x => x.cat === r[0]), x => x.amt); return r[2] ? Math.min(s, r[2]) : (r[0] === 'other' ? 0 : s); }))+'</div></div></div>';
+ if (!S.tax.length) return h + '<div class="card">'+empty('Your tax folder is empty', 'Snap a photo or upload a PDF of each receipt you can claim: books, gadgets, medical, kindergarten, SSPN, insurance. File them by relief type so e-Filing takes minutes.', 'Add a receipt', 'receipt')+'</div>';
+ const used = RELIEF.filter(r => rs.some(x => x.cat === r[0]));
+ h += '<div class="card"><h3>Relief used in '+y+'</h3>' + (used.length ? used.map(r => { const s = sum(rs.filter(x => x.cat === r[0]), x => x.amt); const p = r[2] ? s/r[2]*100 : 0; return '<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-weight:600">'+esc(r[1])+'</b><span class="amt">'+rm(s)+(r[2] ? ' <span class="m">/ '+rm(r[2])+'</span>' : '')+'</span></div>'+(r[2] ? '<div class="bar"><i class="'+(p>=100?'warn':'')+'" style="width:'+Math.min(100,p).toFixed(1)+'%"></i></div>' : '')+(p > 100 ? '<div class="m" style="color:var(--muted)">Over the cap by '+rm(s-r[2])+'; only '+rm(r[2])+' counts.</div>' : '')+'</div>'; }).join('') : '<div class="m" style="color:var(--muted)">No receipts for '+y+' yet.</div>') + '<p class="note">Caps are approximate, from LHDN\'s YA2025 relief list, and some are shared or per person. Check hasil.gov.my before filing. Keep receipts for 7 years.</p></div>';
+ h += '<div class="card"><h3>Receipts</h3>' + (rs.length ? rs.slice().sort((a,b) => b.date.localeCompare(a.date)).map(r => '<div class="row"><div class="thumb">'+(r.file ? (r.file.thumb ? '<img src="'+esc(r.file.thumb)+'" alt="">' : 'PDF') : 'NO FILE')+'</div><div class="main" data-edit-tax="'+esc(r.id)+'"><div class="t">'+esc(r.merchant || (RMAP[r.cat]||RMAP.other)[1])+'</div><div class="m">'+esc(dShort(r.date))+' · '+esc((RMAP[r.cat]||RMAP.other)[1])+(r.who ? ' · '+esc(mName(r.who)) : '')+'</div></div><div style="text-align:right"><div class="amt">'+rm2(r.amt)+'</div>'+(r.drive ? '<span class="tag ok">Drive</span>' : '')+'</div></div>').join('') : '<div class="m" style="color:var(--muted)">Nothing for '+y+'.</div>') + '</div>';
+ const dr = settings().drive; if (dr && safeUrl(dr.url)) h += '<p class="note">'+'Receipts are kept in the app. To keep a copy in Drive, open one and tap Save or share. '+'<a class="link" href="'+esc(safeUrl(dr.url))+'" target="_blank" rel="noopener">Open the Drive folder</a></p>';
+ return h; }
+
+/* ---------- calendar ---------- */
+const REP = {none:'Does not repeat', weekly:'Every week', monthly:'Every month', yearly:'Every year'};
+const dd = (a,b) => Math.round((pd(b)-pd(a))/864e5);
+function occurs(e, d){ if (!e.date || d < e.date || (e.until && d > e.until)) return false; if (d === e.date) return true;
+ return e.repeat === 'weekly' ? dd(e.date,d) % 7 === 0 : e.repeat === 'monthly' ? d.slice(8) === e.date.slice(8) : e.repeat === 'yearly' ? d.slice(5) === e.date.slice(5) : false; }
+function dayItems(d){ const k = ym(d);
+ const ev = S.events.filter(e => occurs(e,d)).sort((a,b) => (a.time||'').localeCompare(b.time||'')).map(e => ({kind:'ev', e, d}));
+ return [...ev, ...activeBills(k).filter(b => billDue(b,k) === d).map(b => ({kind:'bill', b, d}))]; }
+function agenda(from, n){ const out = []; for (let i = 0; i < n; i++) out.push(...dayItems(addDays(from,i))); return out; }
+const fmtTime = t => { if (!t) return 'All day'; let [h,m] = t.split(':').map(Number); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return h + (m ? ':' + String(m).padStart(2,'0') : '') + ' ' + ap; };
+const dayShort = d => { const n = diff(d); return n === 0 ? 'Today' : n === 1 ? 'Tmrw' : pd(d).toLocaleDateString('en-MY',{weekday:'short', day:'numeric'}); };
+function agendaRow(x, byTime){ const when = '<div class="when">'+esc(byTime ? (x.kind === 'ev' ? fmtTime(x.e.time) : 'Due') : dayShort(x.d))+'</div>';
+ if (x.kind === 'bill') { const paid = x.b.paid && x.b.paid[ym(x.d)]; return '<div class="row">'+when+'<div class="main" data-edit-bill="'+esc(x.b.id)+'"><div class="t">Pay '+esc(x.b.name)+'</div><div class="m">'+rm2(x.b.amt)+(x.b.who ? ' · '+esc(mName(x.b.who)) : '')+'</div></div><span class="tag '+(paid?'ok':'soon')+'">'+(paid?'Paid':'Bill')+'</span></div>'; }
+ const e = x.e; return '<div class="row">'+when+'<div class="main" data-edit-ev="'+esc(e.id)+'"><div class="t">'+esc(e.title)+'</div><div class="m">'+(byTime ? '' : esc(fmtTime(e.time))+' · ')+esc(e.who ? mName(e.who) : 'Whole family')+(e.place ? ' · '+esc(e.place) : '')+(e.repeat && e.repeat !== 'none' ? ' · '+esc(REP[e.repeat]) : '')+'</div></div>'+(e.who ? av(e.who) : '')+'</div>'; }
+function eventForm(e){ e = e || {date: ui.day || today(), repeat:'none', who:''}; openSheet({title: e.id ? 'Edit event' : 'New event', submit:'Save', body:
+ field('What', inp('title', e.title, 'required placeholder="e.g. Sara\'s sports day, dentist" autocomplete="off"')) +
+ '<div class="two"><div>'+field('Date', inp('date', e.date, 'type="date"'))+'</div><div>'+field('Time (optional)', inp('time', e.time, 'type="time"'))+'</div></div>' +
+ '<div class="two"><div>'+field('For', '<select name="who">'+memberOpts(e.who,'Whole family')+'</select>')+'</div><div>'+field('Repeats', '<select name="repeat">'+Object.entries(REP).map(([k,v]) => opt(k,v,e.repeat)).join('')+'</select>')+'</div></div>' +
+ field('Where (optional)', inp('place', e.place, 'placeholder="e.g. SK Taman Melati" autocomplete="off"')) + field('Notes (optional)', '<textarea name="note" rows="2">'+esc(e.note)+'</textarea>'),
+ onDelete: e.id ? () => { const prev = strip(e); api.del('events', e.id); toast('Event deleted', () => api.set('events', e.id, prev)); } : null,
+ onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, date: f.date.value || today(), time: f.time.value, who: f.who.value, repeat: f.repeat.value, place: f.place.value.trim(), note: f.note.value.trim()}; ui.day = d.date; if (e.id) api.upd('events', e.id, d); else api.add('events', {...d, ex:false}); } }); }
+
+function vCal(){ const k = ui.calMonth, sel = ui.day || today(), t = today();
+ const off = (pd(k+'-01').getDay()+6) % 7, weeks = Math.ceil((off + daysIn(k)) / 7), start = addDays(k+'-01', -off);
+ let h = '<div class="mnav"><button data-cm="-1" aria-label="Previous month">‹</button><b>'+esc(mLabel(k))+'</b><button data-cm="1" aria-label="Next month">›</button></div>';
+ h += '<div class="card" style="padding:10px"><div class="cal">' + ['M','T','W','T','F','S','S'].map(x => '<div class="dow">'+x+'</div>').join('');
+ for (let i = 0; i < weeks*7; i++) { const d = addDays(start, i); const it = dayItems(d).slice(0,3);
+  h += '<button class="'+[ym(d) !== k ? 'out' : '', d === t ? 'today' : '', d === sel ? 'sel' : ''].join(' ')+'" data-day="'+d+'" aria-label="'+esc(pd(d).toDateString())+'">'+pd(d).getDate()+'<span class="dots">'+it.map(x => '<i style="background:'+(x.kind === 'bill' ? 'var(--mango)' : esc((member(x.e.who)||{}).color || 'var(--chili)'))+'"></i>').join('')+'</span></button>'; }
+ h += '</div><div class="legend" style="opacity:1;color:var(--muted);padding:8px 4px 0"><span><b style="background:var(--chili);border-radius:50%"></b>Family</span>'+S.members.map(m => '<span><b style="background:'+esc(m.color)+';border-radius:50%"></b>'+esc(m.name)+'</span>').join('')+'<span><b style="background:var(--mango);border-radius:50%"></b>Bill due</span></div></div>';
+ const items = dayItems(sel);
+ h += '<div class="card"><h3>'+esc(pd(sel).toLocaleDateString('en-MY',{weekday:'long', day:'numeric', month:'long'}))+' <button class="link" data-act="event">Add event</button></h3>' + (items.length ? items.map(x => agendaRow(x, true)).join('') : '<div class="m" style="color:var(--muted)">Nothing planned.</div>') + '</div>';
+ const up = agenda(t, 14);
+ h += '<div class="card"><h3>Next 2 weeks <span class="m">'+up.length+'</span></h3>' + (up.length ? up.map(x => agendaRow(x)).join('') : '<div class="m" style="color:var(--muted)">Add school events, appointments, birthdays and kenduri. Bills show up here on their due dates.</div>') + '</div>';
+ return h; }
+
+/* ---------- meals ---------- */
+const findDish = n => { const l = String(n).toLowerCase(); const own = S.dishes.find(x => (x.name||'').toLowerCase() === l); if (own) return {name: own.name, ing: own.ing || ''}; const s = STARTER.find(x => x[0].toLowerCase() === l); return s ? {name: s[0], ing: s[2]} : null; };
+function dishList(k){ const seen = new Set(), out = []; [...S.dishes.filter(x => !x.t || x.t === 'any' || x.t.includes(k)).map(x => x.name), ...STARTER.filter(x => x[1].includes(k)).map(x => x[0])].forEach(n => { const l = (n||'').toLowerCase(); if (l && !seen.has(l)) { seen.add(l); out.push(n); } }); return out; }
+const weekStart = () => addDays(addDays(today(), -((pd(today()).getDay()+6) % 7)), ui.week*7);
+function setMeal(d, k, v){ const cur = S.meals.find(m => m.id === d); const doc = cur ? strip(cur) : {}; if (v) doc[k] = v; else delete doc[k]; delete doc.ex; return api.set('meals', d, doc); }
+function mealForm(d, k){ const cur = (S.meals.find(m => m.id === d) || {})[k] || ''; ui.mealCtx = [d,k];
+ openSheet({title: MEALS.find(m => m[0] === k)[1] + ', ' + pd(d).toLocaleDateString('en-MY',{weekday:'long', day:'numeric', month:'short'}), submit:'Save', body:
+ field('Dish', inp('dish', cur, 'placeholder="Type a dish, or tap an idea below" autocomplete="off"')) + '<label>Ideas <span class="m" style="font-weight:500">tap to choose</span></label><div>' + dishList(k).map(n => '<button type="button" class="dish'+(n === cur ? ' on' : '')+'" data-pick="'+esc(n)+'">'+esc(n)+'</button>').join('') + '</div>' + (cur ? '<button type="button" class="link" data-pick="" style="color:var(--chili);margin-top:6px">Clear this meal</button>' : ''),
+ onSubmit: f => { setMeal(d, k, f.dish.value.trim()); } }); }
+function vMeals(){ const mon = weekStart(), t = today(); const end = addDays(mon, 6);
+ let h = '<div class="mnav"><button data-wk="-1" aria-label="Previous week">‹</button><b>'+(ui.week === 0 ? 'This week' : ui.week === 1 ? 'Next week' : esc(dShort(mon)+' to '+dShort(end)))+'</b><button data-wk="1" aria-label="Next week">›</button></div>';
+ h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn" data-act="fillmeals">Fill empty with ideas</button><button class="btn ghost" data-act="mealgroc">Add ingredients to groceries</button><button class="btn ghost" data-act="dishes">My dishes</button></div>';
+ for (let i = 0; i < 7; i++) { const d = addDays(mon, i); const m = S.meals.find(x => x.id === d) || {};
+  h += '<div class="day'+(d === t ? ' istoday' : '')+'"><h4><span>'+esc(pd(d).toLocaleDateString('en-MY',{weekday:'long'}))+'</span><span class="m" style="color:var(--muted);font-weight:600">'+(d === t ? 'Today · ' : '')+esc(dShort(d))+'</span></h4>' + MEALS.map(([k,l]) => '<button class="slot" data-meal="'+d+'|'+k+'"><span class="k">'+l+'</span><span class="v'+(m[k] ? '' : ' none')+'">'+esc(m[k] || 'Add')+'</span></button>').join('') + '</div>'; }
+ return h; }
+async function fillMeals(){ const mon = weekStart(); const prev = {}; const used = new Set(); let n = 0;
+ for (let i = 0; i < 7; i++) MEALS.forEach(([k]) => { const v = (S.meals.find(x => x.id === addDays(mon,i)) || {})[k]; if (v) used.add(v); });
+ for (let i = 0; i < 7; i++) { const d = addDays(mon, i); const cur = S.meals.find(x => x.id === d); prev[d] = cur ? strip(cur) : null; const doc = cur ? strip(cur) : {}; let changed = false;
+  MEALS.forEach(([k]) => { if (doc[k]) return; const pool = dishList(k); let c = pool.filter(p => !used.has(p)); if (!c.length) c = pool; const pick = c[Math.floor(Math.random()*c.length)]; if (pick) { doc[k] = pick; used.add(pick); changed = true; n++; } });
+  if (changed) await api.set('meals', d, doc); }
+ toast(n ? 'Filled ' + n + ' meals with ideas' : 'Every meal this week is already planned', n ? () => Object.entries(prev).forEach(([d,v]) => v ? api.set('meals', d, v) : api.del('meals', d)) : null); }
+async function mealGroceries(){ const mon = weekStart(); const want = new Map(); let unknown = 0;
+ for (let i = 0; i < 7; i++) { const m = S.meals.find(x => x.id === addDays(mon,i)) || {}; MEALS.forEach(([k]) => { if (!m[k]) return; const dsh = findDish(m[k]); if (!dsh || !dsh.ing) { unknown++; return; } dsh.ing.split(',').map(s => s.trim()).filter(Boolean).forEach(s => want.set(s.toLowerCase(), s)); }); }
+ let added = 0, home = 0;
+ for (const [l, n] of want) { const g = S.groceries.find(x => (x.name||'').toLowerCase() === l); if (g) { if (g.st === 'ok') home++; continue; } await api.add('groceries', {name: n, aisle: aisleFor(n), st:'need', qty:'', ex:false}); added++; }
+ toast(!want.size ? 'Plan some meals first' : 'Added ' + added + ' item' + (added === 1 ? '' : 's') + (home ? ', ' + home + ' already at home' : '') + (unknown ? '. ' + unknown + ' meals have no ingredient list.' : '')); }
+function dishesForm(){ openSheet({title:'My dishes', submit:'Save', body:
+ '<p class="note">Your own dishes come first in the ideas. Add ingredients so the week\'s shopping can be filled in for you.</p>' +
+ (S.dishes.length ? S.dishes.map(x => '<div class="row"><div class="main"><div class="t">'+esc(x.name)+'</div><div class="m">'+esc(x.t === 'b' ? 'Breakfast' : x.t === 'ld' ? 'Lunch & dinner' : 'Any meal')+(x.ing ? ' · '+esc(x.ing) : '')+'</div></div><button type="button" class="link" data-rmdish="'+esc(x.id)+'" style="color:var(--chili)">Remove</button></div>').join('') : '') +
+ field('Dish name', inp('dname','','placeholder="e.g. Mee kari Ibu" autocomplete="off"')) + field('Usually for', '<select name="dt">'+opt('any','Any meal','any')+opt('b','Breakfast')+opt('ld','Lunch & dinner')+'</select>') +
+ field('Ingredients (comma separated)', inp('ding','','placeholder="e.g. mee kuning, ayam, santan, taugeh"')),
+ onSubmit: f => { const n = f.dname.value.trim(); if (!n) return; api.add('dishes', {name:n, t:f.dt.value, ing:f.ding.value.trim(), ex:false}); toast('Added ' + n); } });
+ document.querySelectorAll('[data-rmdish]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('dishes', b.dataset.rmdish); setTimeout(dishesForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } }); }
+function vPlan(){ return '<div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))">'+[['calendar','Calendar'],['meals','Meals']].map(([v,l]) => '<button class="'+(ui.plan===v?'on':'')+'" data-plan="'+v+'">'+l+'</button>').join('')+'</div>' + (ui.plan === 'calendar' ? vCal() : vMeals()); }
+
+/* ---------- render ---------- */
+const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type']};
+function render(){
+ const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
+ const s = settings();
+ let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><button class="gear" data-act="settings">Household</button></div>';
+ top += ui.tab === 'home' ? moneyHeader(ym(today())) : '<h1 class="tabtitle">'+TITLES[ui.tab][0]+'</h1><div class="sub">'+TITLES[ui.tab][1]+'</div>';
+ $('#top').innerHTML = top;
+ let body = '';
+ document.body.toggleAttribute('data-gate', mode !== 'db' && mode !== 'local');
+ if (mode === 'loading') body = '<div class="empty"><b>Opening your household...</b></div>';
+ else if (mode === 'config') body = '<div class="card">'+empty('Almost ready', 'This copy of the app has no Firebase settings yet. Paste your Firebase web config into config.js. <a class="link" href="?demo">Try the demo</a>')+'</div>';
+ else if (mode === 'signin') body = '<div class="card" style="margin-top:8px">'+empty('Welcome home', 'Sign in with your Google account to see and edit the household. Only family accounts are let in.', 'Sign in with Google', 'signin')+'</div>';
+ else if (mode === 'denied') body = '<div class="card">'+empty('This account is not on the family list', esc(user && user.email)+' can\'t open this household. Sign in with your family Google account instead.', 'Use another account', 'signout')+'</div>';
+ else { if (mode === 'local') body += '<div class="banner">Demo mode: changes are kept in this browser only.</div>'; if (slow && !loaded && mode === 'db') body += '<div class="banner">Offline: showing what is saved on this phone. Changes will sync when you are back online.</div>';
+  body += ({home:vHome, chores:vChores, money:vMoney, plan:vPlan, groceries:vGroceries, tax:vTax})[ui.tab](); }
+ $('#main').innerHTML = body;
+ document.querySelectorAll('nav.tabs a').forEach(x => x.classList.toggle('on', x.dataset.t === ui.tab));
+ if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch(e) {} } }
+ const ga = $('#gAdd'); if (ga) ga.onsubmit = e => { e.preventDefault(); const n = $('#gName').value.trim(); if (!n) return; ui.aisle = $('#gAisle').value; const ex = S.groceries.find(g => g.name.toLowerCase() === n.toLowerCase()); if (ex) api.upd('groceries', ex.id, {st:'need'}); else api.add('groceries', {name: n, aisle: ui.aisle, st:'need', qty:'', ex:false}); $('#gName').value = ''; $('#gName').focus(); };
+}
+let slow = false;
+
+/* ---------- events ---------- */
+const byId = (c, id) => S[c].find(x => x.id === id);
+document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
+ if (d.act) { e.preventDefault(); ({settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.money) { ui.money = d.money; if (t.tagName !== 'A') render(); return; }
+ if (d.plan) { ui.plan = d.plan; if (t.tagName !== 'A') render(); return; }
+ if (d.pick !== undefined && ui.mealCtx) { setMeal(ui.mealCtx[0], ui.mealCtx[1], d.pick); closeSheet(); return; }
+ if (d.meal) { const [md, mk] = d.meal.split('|'); return mealForm(md, mk); }
+ if (d.editEv) return eventForm(byId('events', d.editEv));
+ if (d.day) { ui.day = d.day; if (ym(d.day) !== ui.calMonth) ui.calMonth = ym(d.day); return render(); }
+ if (d.cm) { ui.calMonth = addMonths(ui.calMonth, +d.cm); return render(); }
+ if (d.wk) { ui.week += +d.wk; return render(); }
+ if (d.done) return completeChore(byId('chores', d.done));
+ if (d.undone) { const c = byId('chores', d.undone); return api.upd('chores', c.id, {doneAt: null}); }
+ if (d.editChore) return choreForm(byId('chores', d.editChore));
+ if (d.editBill) return billForm(byId('bills', d.editBill));
+ if (d.editSpend) return spendForm(byId('spend', d.editSpend));
+ if (d.editGoal) return goalForm(byId('goals', d.editGoal));
+ if (d.editG) return groceryForm(byId('groceries', d.editG));
+ if (d.editTax) return receiptForm(byId('tax', d.editTax));
+ if (d.dep) return depositForm(byId('goals', d.dep));
+ if (d.paid) { const b = byId('bills', d.paid); const p = {...(b.paid||{})}; if (p[d.k]) delete p[d.k]; else p[d.k] = today(); return api.upd('bills', b.id, {paid: p}).then(() => { if (p[d.k]) toast(b.name + ' paid'); }); }
+ if (d.bought) { const g = byId('groceries', d.bought); api.upd('groceries', g.id, {st:'ok'}); return toast('Bought ' + g.name, () => api.upd('groceries', g.id, {st: g.st})); }
+ if (d.need) return api.upd('groceries', d.need, {st:'need'});
+ if (d.who) { ui.who = d.who; return render(); }
+ if (d.year) { ui.year = +d.year; return render(); }
+ if (d.mo) { ui.month = addMonths(ui.month, +d.mo); return render(); }
+});
+$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : dishesForm(), chores: () => choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm()})[ui.money]()}[ui.tab];
+ if (f) return f();
+ openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button></div>'});
+ document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd')})[b.dataset.q](); }); };
+function copyList(){ const need = S.groceries.filter(g => g.st !== 'ok'); const txt = 'Shopping list\n' + AISLES.map(a => need.filter(g => (g.aisle||'Other') === a).map(g => '- ' + g.name + (g.qty ? ' (' + g.qty + ')' : '')).join('\n')).filter(Boolean).join('\n'); try { navigator.clipboard.writeText(txt).then(() => toast('List copied. Paste it into WhatsApp.'), () => toast('Could not copy here.')); } catch(e) { toast('Could not copy here.'); } }
+function route(){ const h = location.hash.slice(1); ui.tab = TITLES[h] ? h : 'home'; window.scrollTo(0,0); render(); }
+addEventListener('hashchange', route);
+
+/* ---------- example data (marked ex:true so it can be removed) ---------- */
+async function loadExamples(){ const t = today(), k = ym(t), ids = {};
+ const real = S.members.filter(m => !m.ex);
+ for (const [i,[n,c]] of [['Ayah','#0a6a4f'],['Ibu','#d9587f'],['Aiman','#3a6fd8'],['Sara','#e39a00']].entries()) { if (real.length) { ids[n] = real[i % real.length].id; continue; } const id = rid(); ids[n] = id; await api.set('members', id, {name:n, color:c, ex:true}); }
+ for (const [ti,o,tm,w,rep,pl] of [['School sports day',3,'08:00','Sara','none','SK Taman Melati'],['Dentist check-up',6,'10:30','Ibu','none','Klinik Pergigian Senyum'],['Family dinner at Tok\'s house',(7-((pd(t).getDay()+6)%7))%7 || 7,'19:30','','weekly',''],['Futsal training',1,'17:00','Aiman','weekly','Arena Futsal'],['PIBG meeting',10,'20:30','Ayah','none','Dewan sekolah']]) await api.add('events', {title:ti, date: addDays(t,o), time:tm, who: w ? ids[w] : '', repeat:rep, place:pl, note:'', ex:true});
+ for (const [o,b,l,dn] of [[0,'Nasi lemak','Sup ayam & sayur','Ikan bakar & air asam'],[1,'Roti canai & dhal','','Ayam masak merah'],[2,'','Nasi goreng kampung','Kari ayam']]) { const doc = {ex:true}; if (b) doc.b = b; if (l) doc.l = l; if (dn) doc.d = dn; if (!S.meals.find(x => x.id === addDays(t,o))) await api.set('meals', addDays(t,o), doc); }
+ const ch = [['Wash the dishes after dinner','daily',0,'Aiman',1,true],['Take out the rubbish','weekly',0,'Ayah',1,false],['Fold and put away laundry','weekly',1,'Ibu',2,false],['Water the plants','daily',-1,'Sara',1,false],['Clean the bathroom','weekly',3,'Ayah',3,false],['Tidy toys before bed','daily',0,'Sara',1,false],['Pay school PIBG fee','once',4,'Ibu',0,false]];
+ for (const [title,freq,o,w,pts,rot] of ch) await api.add('chores', {title, freq, due: addDays(t,o), who: ids[w], pts, rotate: rot, done: [{d: addDays(t,-1), by: ids[w]}], ex:true});
+ const cats = {}; for (const [i,[n,l]] of TYPICAL.entries()) { const id = rid(); cats[n] = id; await api.set('cats', id, {name:n, limit:l, order:i, ex:true}); }
+ for (const [a,c,n,o] of [[286.4,'Groceries',"Lotus's weekly shop",-2],[64.5,'Eating out','Nasi kandar Sunday',-3],[120,'Petrol & tolls','RON95 full tank',-4],[48,'Kids & school','Buku latihan',-6],[312.8,'Groceries','Mydin monthly stock up',-9],[35,'Health','Panadol and vitamins',-10]]) await api.add('spend', {amt:a, cat:cats[c], note:n, date: addDays(t,o) < k+'-01' ? k+'-01' : addDays(t,o), who: ids.Ibu, ex:true});
+ for (const [n,a,d,kind,ends] of [['Home loan (Maybank)',2150,5,'Loan','2049-06'],['Car loan (Myvi)',780,10,'Loan','2028-03'],['TNB electricity',190,15,'Bill',''],['Air Selangor',42,20,'Bill',''],['Unifi fibre',129,1,'Bill',''],['Family takaful',320,25,'Insurance',''],['Netflix',55,12,'Subscription','']]) await api.add('bills', {name:n, amt:a, day:d, kind, ends, who: ids.Ayah, paid: d < new Date().getDate() - 2 ? {[k]: t} : {}, ex:true});
+ for (const [n,tg,sv,by,w] of [['Emergency fund',15000,6200,addMonths(k,9),'ASB'],['Raya 2027',3000,900,addMonths(k,3),'Savings account'],['Family trip to Langkawi',5000,1500,addMonths(k,8),'Tabung']]) await api.add('goals', {name:n, target:tg, saved:sv, by, where:w, log:[], ex:true});
+ for (const [n,q,a,s] of [['Beras','10kg','Rice, dry & tins','need'],['Telur','30 biji','Dairy & eggs','low'],['Susu Dutch Lady','2 x 1L','Dairy & eggs','need'],['Minyak masak','','Rice, dry & tins','low'],['Bawang merah','1kg','Produce','need'],['Ayam','1 ekor','Meat & fish','need'],['Lampin Sara','','Baby & kids','need'],['Sabun basuh','','Household','ok'],['Gula','','Rice, dry & tins','ok'],['Milo','','Drinks & snacks','ok'],['Kicap','','Rice, dry & tins','ok']]) await api.add('groceries', {name:n, qty:q, aisle:a, st:s, ex:true});
+ const y = t.slice(0,4); for (const [m,a,c,d,w] of [['Popular Bookstore',230,'lifestyle','-03-14','Ayah'],['Klinik Mediviron',180,'medself','-05-02','Ibu'],['Tadika Seri Bestari (Jan-Jun)',1800,'childcare','-06-30','Ibu'],['Decathlon',260,'sports','-08-19','Ayah'],['SSPN deposit',2000,'sspn','-09-01','Ayah'],['Unifi bill (internet)',129,'lifestyle','-10-05','Ayah']]) await api.add('tax', {merchant:m, amt:a, cat:c, date: y+d, who: ids[w], ex:true});
+ if (!settings().income) await api.set('settings','home', {...strip(settings()), name: settings().name || 'Rumah Kita', income: 9800});
+ toast('Example data added. Remove it any time under Household.');
+}
+
+/* ---------- sign-in ---------- */
+function authMsg(e){ const c = e && e.code || ''; return c === 'auth/unauthorized-domain' ? 'Sign-in is blocked for this web address. Add it in Firebase, Authentication, Settings, Authorized domains.' : c === 'auth/network-request-failed' ? 'No internet. Connect once to sign in.' : 'Could not sign in' + (c ? ' (' + c + ')' : '') + '.'; }
+async function signIn(){ const p = new FB.GoogleAuthProvider(); p.setCustomParameters({prompt: 'select_account'});
+ try { await FB.signInWithPopup(auth, p); }
+ catch(e) { if (['auth/popup-blocked','auth/operation-not-supported-in-this-environment','auth/cancelled-popup-request'].includes(e.code)) return FB.signInWithRedirect(auth, p); if (e.code !== 'auth/popup-closed-by-user') toast(authMsg(e)); } }
+function signOut(){ if (auth) FB.signOut(auth); }
+
+/* ---------- boot ---------- */
+ui.month = ym(today()); ui.calMonth = ui.month; route();
+(async () => {
+ if (DEMO) { mode = 'local'; COLS.forEach(c => { mem[c] = lsLoad(c); S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); }); return render(); }
+ if (!firebaseConfig.apiKey || /PASTE/.test(firebaseConfig.apiKey)) { mode = 'config'; return render(); }
+ const V = 'https://www.gstatic.com/firebasejs/10.14.1/';
+ try { const [a, au, st] = await Promise.all([import(V + 'firebase-app.js'), import(V + 'firebase-auth.js'), import(V + 'firebase-firestore.js')]); FB = {...a, ...au, ...st}; }
+ catch(e) { $('#main').innerHTML = '<div class="card">'+empty('Could not load the app', 'Check your internet connection and open the app again.')+'</div>'; return; }
+ const app = FB.initializeApp(firebaseConfig);
+ fs = FB.initializeFirestore(app, {localCache: FB.persistentLocalCache({tabManager: FB.persistentMultipleTabManager()}), ignoreUndefinedProperties: true});
+ auth = FB.initializeAuth(app, {persistence: [FB.indexedDBLocalPersistence, FB.browserLocalPersistence], popupRedirectResolver: FB.browserPopupRedirectResolver});
+ FB.getRedirectResult(auth).catch(e => toast(authMsg(e)));
+ let unsubs = [], timer;
+ FB.onAuthStateChanged(auth, u => { user = u; unsubs.forEach(f => f()); unsubs = []; clearTimeout(timer); COLS.forEach(c => S[c] = []); loaded = false; slow = false;
+  if (!u) { mode = 'signin'; return render(); }
+  mode = 'loading'; render(); timer = setTimeout(() => { slow = true; render(); }, 8000);
+  unsubs = COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { S[c] = s.docs.map(x => ({id: x.id, ...x.data()})); if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
+   e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); }));
+ });
+})();

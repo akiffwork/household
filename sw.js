@@ -1,0 +1,27 @@
+// Offline support: the app files are cached on the phone. Household data syncs through Firestore's own offline cache.
+const V = 'rumah-v1';
+const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
+const CDN = [FB + 'firebase-app.js', FB + 'firebase-auth.js', FB + 'firebase-firestore.js'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(V).then(async c => { await c.addAll(SHELL); await Promise.all(CDN.map(u => c.add(u).catch(() => {}))); }).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+const cacheable = u => u.origin === location.origin || u.href.startsWith(FB) || u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com';
+
+self.addEventListener('fetch', e => {
+  const req = e.request; if (req.method !== 'GET') return;
+  const u = new URL(req.url); if (!cacheable(u) || u.pathname.includes('/__/')) return;
+  if (u.origin === location.origin) {
+    // Network first so updates show straight away; cached copy when offline.
+    e.respondWith(fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(req, cp)); } return r; })
+      .catch(() => caches.match(req, {ignoreSearch: true}).then(r => r || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error()))));
+  } else {
+    // Libraries and fonts never change at a fixed version: cache first.
+    e.respondWith(caches.match(req).then(r => r || fetch(req).then(res => { if (res.ok || res.type === 'opaque') { const cp = res.clone(); caches.open(V).then(c => c.put(req, cp)); } return res; })));
+  }
+});
