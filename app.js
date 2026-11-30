@@ -548,6 +548,10 @@ function repayForm(l, x){ x = x || {amt: loanLeft(l), date: today()};
   onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {from: l.to, to: l.from, kind: 'repay', loan: l.id, amt, date: f.date.value || today(), note: 'Repaid' + (l.note ? ': ' + l.note : ''), outside: !f.frompk.checked};
    if (x.id) api.upd('pocket', x.id, d); else { const left = loanLeft(l); api.add('pocket', {...d, by: meId() || '', at: new Date().toISOString(), ex: false}); toast(amt >= left ? 'Loan fully repaid. Alhamdulillah!' : rm2(amt) + ' repaid, ' + rm2(left - amt) + ' to go', {icon: amt >= left ? 'party' : 'ok'}); } } }); }
 
+function addMeForm(){ const n = (user && user.displayName || '').split(' ')[0];
+ openSheet({title: 'Add me to the household', submit: 'Add me', body: field('My name', inp('n', n, 'required')) + field('I am', '<select name="r">'+ROLES.filter(r => r !== 'Child').map(r => opt(r, r, S.members.some(m => m.role === 'Husband') ? 'Wife' : 'Husband')).join('')+'</select>') + '<p class="note">Linked to '+esc(user ? user.email : '')+', so the app knows it is you on any phone.</p>',
+  onSubmit: f => { const name = f.n.value.trim(); if (!name) { f.n.focus(); return false; } api.add('members', {name, role: f.r.value, email: user.email.toLowerCase(), color: COLORS[S.members.length % COLORS.length], ex: false}); toast('Welcome, ' + name + '!', {icon:'heart'}); } }); }
+
 function extraForm(e){ const k = (e && e.k) || ui.month || ym(today()); e = e || {who: meId() || '', k};
  const adults = S.members.filter(m => m.role !== 'Child');
  openSheet({title: e.id ? 'Extra chip-in' : 'Add extra chip-in', submit:'Save', body:
@@ -795,7 +799,7 @@ function render(){
  else if (mode === 'config') body = '<div class="card">'+empty('Almost ready', 'This copy of the app has no Firebase settings yet. Paste your Firebase web config into config.js. <a class="link" href="?demo">Try the demo</a>')+'</div>';
  else if (mode === 'signin') body = '<div class="card" style="margin-top:8px">'+empty('Welcome home', 'Sign in with your Google account to see and edit the household. Only family accounts are let in.', 'Sign in with Google', 'signin')+'</div>';
  else if (mode === 'denied') body = '<div class="card">'+empty('This account is not on the family list', esc(user && user.email)+' can\'t open this household. Sign in with your family Google account instead.', 'Use another account', 'signout')+'</div>';
- else { if (mode === 'local') body += '<div class="banner">Demo mode: changes are kept in this browser only.</div>'; if (mode === 'db' && user && !meId() && S.members.length) body += '<div class="banner"><b>Which one are you?</b> Tap your name so the app knows it is you. '+S.members.filter(m => !m.email && m.role !== 'Child').map(m => '<button class="chip" data-iam="'+esc(m.id)+'" style="margin:6px 6px 0 0">'+esc(m.name)+'</button>').join('')+'<button class="chip" data-act="settings" style="margin:6px 0 0">I am not listed</button></div>';
+ else { if (mode === 'local') body += '<div class="banner">Demo mode: changes are kept in this browser only.</div>'; if (mode === 'db' && user && !meId() && S.members.length) body += '<div class="banner"><b>Which one are you?</b> Tap your name so the app knows it is you. '+S.members.filter(m => !m.email && m.role !== 'Child').map(m => '<button class="chip" data-iam="'+esc(m.id)+'" style="margin:6px 6px 0 0">'+esc(m.name)+'</button>').join('')+'<button class="chip" data-act="addme" style="margin:6px 0 0">I am not listed, add me</button></div>';
   if (slow && !loaded && mode === 'db') body += '<div class="banner">Offline: showing what is saved on this phone. Changes will sync when you are back online.</div>';
   body += ({home:vHome, chores:vChores, money:vMoney, plan:vPlan, groceries:vGroceries, tax:vTax})[ui.tab](); }
  $('#main').innerHTML = body;
@@ -812,7 +816,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
