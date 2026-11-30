@@ -99,17 +99,22 @@ const spouse = () => S.members.find(m => m.id !== meId() && ADULT(m)) || null;
 const isHome = x => (x.scope || 'home') === 'home';
 const isMine = x => !isHome(x) && x.owner === meId();
 const mineOrHome = x => isHome(x) || isMine(x);
+// Who pays is separate from who it is for: a household item can be paid from someone's own money.
+const payer = x => x.paidFrom || (isHome(x) ? 'home' : (x.owner || ''));
+const fromPot = x => payer(x) === 'home';
+const fromMe = x => !!meId() && payer(x) === meId();
 const inScope = (x, sc) => sc === 'home' ? isHome(x) : sc === 'mine' ? isMine(x) : (!isHome(x) && x.owner === sc);
 // "For" picker used by commitments, savings and spending. Personal items are private unless shared.
 function scopeFields(x){ const sp = spouse(); const sc = x.scope || ui.scopeNew || 'home'; const can = !!meId();
  return field('For', '<select name="scope" id="scopeSel">'+opt('home','Household (both of us)', sc)+(can ? opt('mine','Just me' + (me() ? ' (' + me().name + ')' : ''), sc) : '')+'</select>') +
  '<label class="cb" id="shareRow"'+(sc === 'home' ? ' hidden' : '')+'><input type="checkbox" name="share" '+(x.scope === 'mine' && !x.priv ? 'checked' : '')+'> Let '+esc(sp ? sp.name : 'my spouse')+' see this</label>' +
+ field('Paid from', '<select name="paidFrom">'+opt('home', 'Household pot', payer(x) || (sc === 'home' ? 'home' : meId()))+S.members.filter(ADULT).map(m => opt(m.id, m.id === meId() ? 'My own money ('+m.name+')' : m.name+'\'s own money', x.id ? payer(x) : (sc === 'home' ? 'home' : meId()))).join('')+'</select>') +
  (can ? '' : '<p class="note">Link yourself to a member under Household to add personal items.</p>'); }
 function wireScope(){ const s = $('#scopeSel'), r = $('#shareRow'); if (s && r) s.onchange = () => { r.hidden = s.value === 'home'; }; }
-function scopeData(f, x){ const scope = f.scope ? f.scope.value : 'home'; return scope === 'home' ? {scope, owner: '', priv: false} : {scope, owner: x.owner && x.scope === 'mine' ? x.owner : meId(), priv: !f.share.checked}; }
+function scopeData(f, x){ const scope = f.scope ? f.scope.value : 'home'; const paidFrom = f.paidFrom ? f.paidFrom.value : ''; return scope === 'home' ? {scope, owner: '', priv: false, paidFrom} : {scope, owner: x.owner && x.scope === 'mine' ? x.owner : meId(), priv: !f.share.checked, paidFrom}; }
 // Save an edit; moves the item between shared and private storage when that changed.
 function saveItem(c, x, d){ if (!x.id) return api.add(c, {...d, ex:false}); if (!!x.priv !== !!d.priv) { const full = {...strip(x), ...d}; api.del(c, x.id); return api.set(c, x.id, full); } return api.upd(c, x.id, d); }
-const scopeTag = x => isHome(x) ? '' : ' · ' + (x.owner === meId() ? (x.priv ? 'Just me, private' : 'Just me, shared') : esc(mName(x.owner)) + '\'s');
+const scopeTag = x => (isHome(x) ? '' : ' · ' + (x.owner === meId() ? (x.priv ? 'Just me, private' : 'Just me, shared') : esc(mName(x.owner)) + '\'s')) + (isHome(x) && payer(x) !== 'home' ? ' · paid by ' + esc(payer(x) === meId() ? 'me' : mName(payer(x))) : !isHome(x) && payer(x) === 'home' ? ' · from the pot' : '');
 
 /* ---------- toast with undo ---------- */
 const TICON = {ok:'<path d="M5 12.5l4.5 4.5L19 7.5"/>', err:'<path d="M12 7v6M12 17h.01"/><circle cx="12" cy="12" r="9"/>', info:'<path d="M12 11v6M12 7h.01"/><circle cx="12" cy="12" r="9"/>', busy:'<path d="M12 3a9 9 0 1 0 9 9"/>', heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', party:'<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>'};
@@ -418,10 +423,10 @@ function moneyHeader(k){ const view = ui.view === 'me' && me() ? 'me' : 'home';
  const sw = me() ? '<div class="vsw" role="tablist">'+[['home','Household'],['me','Me']].map(([v,l]) => '<button type="button" role="tab" aria-selected="'+(view===v)+'" class="'+(view===v?'on':'')+'" data-view="'+v+'">'+l+'</button>').join('')+'</div>' : '';
  let inc, parts, lab, missing;
  if (view === 'home') { inc = potIn(k);
-  parts = [['Commitments', sum(activeBills(k, isHome), b => b.amt), '#f6d37f'], ['Spent', sum(monthSpend(k, isHome), x => x.amt), '#7d3a26'], ...(givenFrom('home', k) ? [['Given to family', Math.max(0, givenFrom('home', k) - repaidTo('home', k)), '#d9a98f']] : [])];
+  parts = [['Commitments', sum(activeBills(k, fromPot), b => b.amt), '#f6d37f'], ['Spent', sum(monthSpend(k, fromPot), x => x.amt), '#7d3a26'], ...(givenFrom('home', k) ? [['Given to family', Math.max(0, givenFrom('home', k) - repaidTo('home', k)), '#d9a98f']] : [])];
   lab = 'Household pot, ' + mLabel(k); missing = 'Set each person\'s chip-in under Household to see what is left in the pot.'; }
  else { inc = (Number(myMoney.income) || 0) + nafIn(k);
-  parts = [['Chip-in', myChip(k), '#fff1e2'], ...(nafOut(k) ? [['Nafkah', nafOut(k), '#e8b4a0']] : []), ...(zakatOut(k) ? [['Zakat', zakatOut(k), '#a9c4a0']] : []), ...(givenFrom(meId(), k) ? [['Given to family', Math.max(0, givenFrom(meId(), k) - repaidTo(meId(), k)), '#d9a98f']] : []), ['My commitments', sum(activeBills(k, isMine), b => b.amt), '#f6d37f'], ['My spending', sum(monthSpend(k, isMine), x => x.amt), '#7d3a26']];
+  parts = [['Chip-in', myChip(k), '#fff1e2'], ...(nafOut(k) ? [['Nafkah', nafOut(k), '#e8b4a0']] : []), ...(zakatOut(k) ? [['Zakat', zakatOut(k), '#a9c4a0']] : []), ...(givenFrom(meId(), k) ? [['Given to family', Math.max(0, givenFrom(meId(), k) - repaidTo(meId(), k)), '#d9a98f']] : []), ['My commitments', sum(activeBills(k, fromMe), b => b.amt), '#f6d37f'], ['My spending', sum(monthSpend(k, fromMe), x => x.amt), '#7d3a26']];
   lab = 'Left for me, ' + mLabel(k); missing = 'Add your income under Household. Only you will see it.'; }
  const out = sum(parts, p => p[1]), left = inc - out;
  if (!inc) return '<div class="hero">'+sw+'<div class="lab">'+esc(lab)+'</div><div class="big">'+rm(out)+'</div><div class="lab">going out this month. <button class="link" data-act="settings" style="color:var(--onHead);text-decoration:underline">'+esc(missing)+'</button></div></div>';
@@ -642,7 +647,7 @@ function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','B
  if (ui.money !== 'savings') h += '<div class="mnav"><button data-mo="-1" aria-label="Previous month">‹</button><b>'+esc(mLabel(k))+'</b><button data-mo="1" aria-label="Next month">›</button></div>';
  if (ui.money === 'budget') { const sp = monthSpend(k, F); const cats = S.cats.slice().sort((a,b) => (a.order||0)-(b.order||0)); const lim = sum(cats, c => c.limit), tot = sum(sp, x => x.amt);
   { const inc = sc === 'mine' ? (Number(myMoney.income)||0) + nafIn(k) : sc === 'home' ? potIn(k) : 0;
-   if (sc === 'home' || sc === 'mine') { const com = sum(activeBills(k, F), b => b.amt) + (sc === 'mine' && me() ? myChip(k) + nafOut(k) + zakatOut(k) : 0); const avail = inc - com, free = avail - lim;
+   if (sc === 'home' || sc === 'mine') { const com = sum(activeBills(k, sc === 'mine' ? fromMe : fromPot), b => b.amt) + (sc === 'mine' && me() ? myChip(k) + nafOut(k) + zakatOut(k) : 0); const avail = inc - com, free = avail - lim;
     const line = (l, v, cls) => '<div class="fl'+(cls?' '+cls:'')+'"><span>'+l+'</span><b>'+v+'</b></div>';
     h += '<div class="card flow"><h3>How this month adds up <button class="link" data-act="settings">'+(sc === 'mine' ? 'My income' : 'Chip-ins')+'</button></h3>' + (inc ? 
      (sc === 'mine' ? line('My take-home income', rm(Number(myMoney.income)||0)) + nafPayers().filter(m => m.nafkahTo === meId()).map(m => line('+ Nafkah from '+esc(m.name)+(nafPaid(m, k) ? '' : ' <span class="m">(not received yet)</span>'), rm(nafPaid(m, k) ? m.nafkah : 0), 'ex')).join('') + (nafOut(k) ? line('− Nafkah to '+esc(mName(me().nafkahTo)), rm(nafOut(k))) : '') + (zk().on ? line('− Zakat pendapatan' + (zakatCalc().below ? ' <span class="m">(below nisab)</span>' : ''), rm2(zakatOut(k))) : '') : S.members.some(m => m.chip && m.chipDay) ? S.members.filter(m => m.chip).map(m => m.chipDay ? chipRow(m, k) : line(esc(m.name)+'\'s chip-in', rm(m.chip))).join('') : line('Regular chip-ins', rm(sum(S.members, m => m.chip)))) + (sc === 'mine' ? '' : extrasOf(k).map(e => '<div class="fl ex" data-edit-extra="'+esc(e.id)+'"><span>+ Extra from '+esc(mName(e.who))+(e.note ? ' <span class="m">('+esc(e.note)+')</span>' : '')+'</span><b>'+rm(e.amt)+'</b></div>').join('') + '<div class="fl"><button type="button" class="link" data-act="extra">+ Add extra chip-in for '+esc(mLabel(k).split(' ')[0])+'</button></div>' + (extrasOf(k).length ? line('= Chipped in this month', rm(inc), 'tot') : '')) + line('− ' + (sc === 'mine' ? 'Chip-in and my commitments' : 'Commitments (bills, loans)'), rm(sc === 'mine' ? com - nafOut(k) - zakatOut(k) : com)) + line('= Left for spending', rm(avail), 'tot') + (sc === 'mine' ? '' : line('− Planned in categories below', rm(lim)) + line(free < 0 ? 'Over-planned by' : '= Not planned yet (save it?)', rm(Math.abs(free)), free < 0 ? 'bad' : 'good')) + '<div class="bar" style="margin-top:8px"><i class="'+(tot>avail?'over':'')+'" style="width:'+(avail > 0 ? Math.min(100, tot/avail*100) : 100).toFixed(1)+'%"></i></div><div class="m" style="margin-top:4px">'+rm(tot)+' spent of '+rm(Math.max(avail,0))+' left for spending</div>'
