@@ -2,11 +2,11 @@ import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket','rewards','redeems'];
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket','rewards','redeems','upkeep'];
 const S = {}; COLS.forEach(c => S[c] = []);
 const mem = {};
 let db = null, mode = 'loading', loaded = false;
-const ui = { tab: 'home', money: 'budget', month: null, who: 'all', year: null, plan: 'calendar', chore: 'list', doneRange: 'today', calMonth: null, day: null, week: 0 };
+const ui = { tab: 'home', money: 'budget', month: null, who: 'all', year: null, plan: 'calendar', chore: 'list', doneRange: 'today', house: 'repair', calMonth: null, day: null, week: 0 };
 const MEALS = [['b','Breakfast'],['l','Lunch'],['d','Dinner']];
 // Starter dish ideas (Malaysian home cooking). ingredients feed the grocery list.
 const STARTER = [
@@ -164,12 +164,13 @@ function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; ope
  field('Chore', inp('title', c.title, 'required placeholder="e.g. Take out the rubbish" autocomplete="off"')) +
  '<div class="two"><div>'+field('Who', '<select name="who">'+memberOpts(c.who,'Anyone')+'</select>')+'</div><div>'+field('Repeats', '<select name="freq">'+Object.entries(FREQ).map(([k,v]) => opt(k,v,c.freq)).join('')+'</select>')+'</div></div>' +
  '<div class="two"><div>'+field('Next due', inp('due', c.due, 'type="date"'))+'</div><div>'+field('Points', inp('pts', c.pts, 'type="number" min="0" max="20" inputmode="numeric"'))+'</div></div>' +
+ field('Details (optional)', '<textarea name="note" rows="2" placeholder="e.g. Use the blue cloth, fold towels in thirds">'+esc(c.note||'')+'</textarea>') + attachField(c.file, 'Photo (optional)') +
  '<label class="cb"><input type="checkbox" name="rotate" '+(c.rotate?'checked':'')+'> Take turns: pass to the next person when done</label>' +
  '<label class="cb"><input type="checkbox" name="strict" '+(c.strict?'checked':'')+'> On time only: if missed, it counts as missed and does not carry over (e.g. solat)</label>' +
  '<div id="strictBy"'+(c.strict?'':' hidden')+'>'+field('Must be done by (optional)', inp('byTime', c.byTime, 'type="time"'))+'</div>' + (c.by && member(c.by) ? '<p class="note">Assigned by '+esc(mName(c.by))+'.</p>' : ''),
- onDelete: c.id ? () => { const prev = strip(c); api.del('chores', c.id); toast('Chore deleted', () => api.set('chores', c.id, prev)); } : null,
- onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked, strict: f.strict.checked, byTime: f.strict.checked ? f.byTime.value : ''}; if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } });
- const sf = $('#sheetForm'); sf.strict.onchange = () => { $('#strictBy').hidden = !sf.strict.checked; }; }
+ onDelete: c.id ? () => { const prev = strip(c); api.del('chores', c.id); toast('Chore deleted', {undo: () => api.set('chores', c.id, prev), ms: 6000}); setTimeout(() => { if (!byId('chores', c.id)) delFile(c.file); }, 6500); } : null,
+ onSubmit: async f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, note: f.note.value.trim(), who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked, strict: f.strict.checked, byTime: f.strict.checked ? f.byTime.value : ''}; try { const nf = await getAtt(f, false); if (nf !== undefined) d.file = nf; } catch(e) { $('#attMsg').textContent = attachErr(e); return false; } if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } });
+ const getAtt = wireAttach(c.file); const sf = $('#sheetForm'); sf.strict.onchange = () => { $('#strictBy').hidden = !sf.strict.checked; }; }
 
 function completeChore(c){
  const prev = strip(c); const by = c.who || meId(); const full = Number(c.pts)||0, late = !!c.due && c.due < today(); const done = [...(c.done||[]), {d: today(), by, p: late ? full / 2 : full, due: c.due || today(), late}].slice(-1000);
@@ -424,7 +425,7 @@ function rollMissed(){ const t = today(); S.chores.filter(c => c.strict && chore
  api.upd('chores', c.id, {done: done.slice(-1000), due: d}); }); }
 const sortChores = a => a.slice().sort((x,y) => (x.due||'').localeCompare(y.due||''));
 function choreRow(c){ const miss = missedNow(c); const [l, cls] = c.freq === 'once' && c.doneAt ? [c.missed ? 'Missed' : 'Done '+dShort(c.doneAt), c.missed ? 'late' : 'ok'] : miss ? ['Missed', 'late'] : dueLabel(c.due || today());
- return '<div class="row'+(c.newFor && c.newFor === meId() ? ' fresh' : '')+'">'+av(c.who)+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div><div class="m">'+(c.by && c.by !== c.who && member(c.by) ? esc(mName(c.by))+' → '+esc(mName(c.who)) : esc(mName(c.who)))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.strict ? ', on time only'+(c.byTime ? ' by '+esc(fmtTime(c.byTime)) : '') : '')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(miss ? '' : choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
+ return '<div class="row'+(c.newFor && c.newFor === meId() ? ' fresh' : '')+'">'+(c.file && c.file.thumb ? '<div class="thumb sm"><img src="'+esc(c.file.thumb)+'" alt=""></div>' : av(c.who))+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div>'+(c.note ? '<div class="m" style="color:var(--muted)">'+esc(c.note.split('\n')[0].slice(0, 80))+'</div>' : '')+'<div class="m">'+(c.by && c.by !== c.who && member(c.by) ? esc(mName(c.by))+' → '+esc(mName(c.who)) : esc(mName(c.who)))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.strict ? ', on time only'+(c.byTime ? ' by '+esc(fmtTime(c.byTime)) : '') : '')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(miss ? '' : choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
 function billDue(b, k){ return k + '-' + String(Math.min(b.day||1, daysIn(k))).padStart(2,'0'); }
 function billRow(b, k){ const paid = b.paid && b.paid[k]; const due = billDue(b, k); const n = diff(due);
  const [l, cls] = paid ? ['Paid','ok'] : n < 0 ? ['Late','late'] : n <= 7 ? [n === 0 ? 'Due today' : 'Due '+dShort(due),'soon'] : ['Due '+dShort(due),''];
@@ -495,6 +496,7 @@ function vHome(){ const k = ym(today()); const t = today();
  if (!S.members.length) h += '<div class="card"><h3>Set up your household</h3><p class="note" style="margin:0 0 12px">Add who lives here so chores and receipts can be assigned. Or fill the app with example data to look around first.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="settings">Add family members</button><button class="btn ghost" data-act="examples">Show example data</button></div></div>';
  h += clockCard() + notesCard();
  h += '<div class="homegrid"><div>';
+ { const hu = S.upkeep.filter(x => (x.kind === 'repair' && !x.doneAt && x.urg === 'urgent') || (x.kind === 'service' && diff(svcDue(x)) <= 7)); if (hu.length) h += '<div class="card"><h3>House <a href="#house">All</a></h3>'+hu.slice(0, 4).map(houseRow).join('')+'</div>'; }
  h += '<div class="card"><h3>Chores today <a href="#chores">All chores</a></h3>' + (due.length ? due.map(choreRow).join('') : S.chores.some(c => (c.done||[]).some(e => e.d === t)) ? '<div class="m" style="color:var(--pandan);font-weight:700">All done for today. Terima kasih, everyone!</div>' : '<div class="m" style="color:var(--muted)">Nothing due today.' + (S.chores.length ? '' : ' <button class="link" data-act="chore">Add a chore</button>') + '</div>') + (soon.length ? '<details style="margin-top:6px"><summary>Next 2 days ('+soon.length+')</summary>'+soon.map(choreRow).join('')+'</details>' : '') + '</div>';
  h += '<div class="card"><h3>Shopping list <a href="#groceries">Open</a></h3>' + (need.length ? '<div style="font-size:15px">'+need.slice(0,8).map(g => '<span class="tag '+(g.st==='low'?'soon':'')+'" style="display:inline-block;margin:0 6px 6px 0;font-size:13px">'+esc(g.name)+'</span>').join('')+(need.length > 8 ? '<span class="m"> and '+(need.length-8)+' more</span>' : '')+'</div>' : '<div class="m" style="color:var(--muted)">Nothing to buy.</div>') + '</div>';
  h += '</div><div>';
@@ -682,6 +684,59 @@ async function registerPush(){ if (pushDone || !vapidKey || !fs || !user || !meI
 async function askNotify(){ if (!('Notification' in window)) return toast('This browser can\'t show notifications. On iPhone, add the app to your Home Screen first.', {icon:'err'}); const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications are on for this phone.' : 'Notifications are off. You can allow them in your browser settings.', {icon: p === 'granted' ? 'ok' : 'info'}); closeSheet(); if (p === 'granted') registerPush(); }
 
 function vChores(){ return '<div class="seg">'+[['list','Chores'],['done','Done'],['rewards','Rewards']].map(([v,l]) => '<button class="'+(ui.chore===v?'on':'')+'" data-chore-seg="'+v+'">'+l+'</button>').join('')+'</div>' + (ui.chore === 'done' ? vDone() : ui.chore === 'rewards' ? vRewards() : vChoreList()); }
+/* ---------- house: repairs, servicing, future plans ---------- */
+const HK = {repair: 'Repair', service: 'Service', plan: 'Future plan'};
+const URG = {urgent: ['Urgent', 'late'], high: ['Soon', 'soon'], med: ['Can wait a bit', ''], low: ['Whenever', '']};
+const URG_ORDER = {urgent: 0, high: 1, med: 2, low: 3};
+const EVERY = [[1,'Every month'],[3,'Every 3 months'],[6,'Every 6 months'],[12,'Every year'],[24,'Every 2 years']];
+const hkOpen = x => x.kind === 'service' ? true : !x.doneAt;
+const svcDue = x => x.next || today();
+const addMonthsDate = (d, n) => { const k = addMonths(ym(d), n); return k + '-' + String(Math.min(pd(d).getDate(), daysIn(k))).padStart(2,'0'); };
+function houseForm(x){ x = x || {kind: ui.house || 'repair', urg: 'med', every: 6, next: addMonthsDate(today(), 6)};
+ openSheet({title: x.id ? 'Edit ' + HK[x.kind].toLowerCase() : 'Add to House', submit: 'Save', body:
+  field('Type', '<select name="kind">'+Object.entries(HK).map(([k,v]) => opt(k, v, x.kind)).join('')+'</select>') +
+  field('What', inp('title', x.title, 'required autocomplete="off" placeholder="e.g. Aircond service, leaking sink, new sofa"')) +
+  '<div class="two"><div>'+field('Where in the house', inp('area', x.area, 'placeholder="e.g. Kitchen, master bedroom"'))+'</div><div>'+field('Budget (RM)', inp('budget', x.budget, 'inputmode="decimal" placeholder="e.g. 250"'))+'</div></div>' +
+  '<div class="two" data-k="repair plan"><div>'+field('Urgency', '<select name="urg">'+Object.entries(URG).map(([k,v]) => opt(k, v[0], x.urg)).join('')+'</select>')+'</div><div data-k="plan">'+field('Aim for (month)', '<input type="month" name="by" value="'+esc(x.by||'')+'">')+'</div><div data-k="repair">'+field('Who handles it', '<select name="who">'+memberOpts(x.who, 'Not decided / contractor')+'</select>')+'</div></div>' +
+  '<div class="two" data-k="service"><div>'+field('Repeats', '<select name="every">'+EVERY.map(([v,l]) => opt(v, l, x.every)).join('')+'</select>')+'</div><div>'+field('Next due', inp('next', x.next, 'type="date"'))+'</div></div>' +
+  '<div data-k="service">'+field('Done by (shop and phone)', inp('vendor', x.vendor, 'placeholder="e.g. Ah Seng Aircond 012-345 6789"'))+'</div>' +
+  field('Details (optional)', '<textarea name="note" rows="3" placeholder="What is wrong, sizes, quotes you got...">'+esc(x.note||'')+'</textarea>') + attachField(x.file, 'Photo (optional)'),
+  onDelete: x.id ? () => { const prev = strip(x); api.del('upkeep', x.id); toast('Deleted', {undo: () => api.set('upkeep', x.id, prev), ms: 6000}); setTimeout(() => { if (!byId('upkeep', x.id)) delFile(x.file); }, 6500); } : null,
+  onSubmit: async f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const kind = f.kind.value;
+   const d = {kind, title, area: f.area.value.trim(), budget: num(f.budget.value), note: f.note.value.trim(), urg: kind === 'service' ? '' : f.urg.value, by: kind === 'plan' ? f.by.value : '', who: kind === 'repair' ? f.who.value : '', every: kind === 'service' ? Number(f.every.value) : 0, next: kind === 'service' ? (f.next.value || today()) : '', vendor: kind === 'service' ? f.vendor.value.trim() : ''};
+   try { const nf = await getAtt(f, false); if (nf !== undefined) d.file = nf; } catch(e) { $('#attMsg').textContent = attachErr(e); return false; }
+   ui.house = kind; if (x.id) api.upd('upkeep', x.id, d); else api.add('upkeep', {...d, log: [], addedBy: meId() || '', at: today(), ex: false}); } });
+ const getAtt = wireAttach(x.file); const sf = $('#sheetForm');
+ const sync = () => { const k = sf.kind.value; sf.querySelectorAll('[data-k]').forEach(el => el.hidden = !el.dataset.k.split(' ').includes(k)); };
+ sf.kind.onchange = sync; sync(); }
+function houseRow(x){ const th = x.file && x.file.thumb ? '<div class="thumb sm"><img src="'+esc(x.file.thumb)+'" alt=""></div>' : '';
+ let tag = '', meta = [];
+ if (x.area) meta.push(esc(x.area));
+ if (x.kind === 'service') { const dd = diff(svcDue(x)); tag = dd < 0 ? '<span class="tag late">Overdue</span>' : dd <= 14 ? '<span class="tag soon">'+(dd === 0 ? 'Today' : 'In '+dd+'d')+'</span>' : ''; meta.push('Next '+esc(dShort(svcDue(x)))); meta.push(esc((EVERY.find(e => e[0] === x.every)||[0,''])[1].toLowerCase())); const last = (x.log||[]).slice(-1)[0]; if (last) meta.push('last done '+esc(dShort(last.d))); }
+ else if (x.doneAt) { tag = '<span class="tag ok">Done</span>'; meta.push((x.kind === 'plan' ? 'Done ' : 'Fixed ') + esc(dShort(x.doneAt))); }
+ else { const u = URG[x.urg] || URG.med; tag = '<span class="tag '+u[1]+'">'+u[0]+'</span>'; if (x.by) meta.push('aim '+esc(mLabel(x.by))); if (x.who) meta.push(esc(mName(x.who))); }
+ const cost = x.doneAt && x.cost ? rm(x.cost) + ' spent' : x.budget ? rm(x.budget) : '';
+ return '<div class="row">'+th+'<div class="main" data-edit-house="'+esc(x.id)+'"><div class="t">'+esc(x.title)+'</div><div class="m">'+meta.filter(Boolean).join(' · ')+(x.note ? '<br><span style="color:var(--muted)">'+esc(x.note.split('\n')[0].slice(0, 80))+'</span>' : '')+'</div></div><div style="text-align:right">'+(cost ? '<div class="amt">'+cost+'</div>' : '')+tag+'</div>'+(x.kind === 'service' || !x.doneAt ? '<button class="chk" data-house-done="'+esc(x.id)+'" aria-label="'+(x.kind === 'service' ? 'Mark serviced' : 'Mark done')+'">'+CHECK+'</button>' : '<button class="chk on" data-house-undo="'+esc(x.id)+'" aria-label="Not done">'+CHECK+'</button>')+'</div>'; }
+function vHouse(){ const all = S.upkeep, t = today();
+ const rep = all.filter(x => x.kind === 'repair'), svc = all.filter(x => x.kind === 'service'), pl = all.filter(x => x.kind === 'plan');
+ const openRep = rep.filter(x => !x.doneAt), dueSvc = svc.filter(x => diff(svcDue(x)) <= 30), openPl = pl.filter(x => !x.doneAt);
+ let h = '<div class="seg">'+[['repair','Repairs'],['service','Servicing'],['plan','Future plans']].map(([v,l]) => '<button class="'+(ui.house===v?'on':'')+'" data-house-seg="'+v+'">'+l+'</button>').join('')+'</div>';
+ h += '<div class="stats"><div class="stat"><div class="l">Repairs to do</div><div class="v">'+openRep.length+'</div></div><div class="stat"><div class="l">Servicing in 30 days</div><div class="v">'+dueSvc.length+'</div></div><div class="stat"><div class="l">Budget needed</div><div class="v">'+rm(sum(openRep, x => x.budget) + sum(dueSvc, x => x.budget) + sum(openPl, x => x.budget))+'</div></div></div>';
+ if (ui.house === 'repair') { const a = openRep.slice().sort((p, q) => (URG_ORDER[p.urg]??2) - (URG_ORDER[q.urg]??2) || (p.at||'').localeCompare(q.at||'')), done = rep.filter(x => x.doneAt).sort((p, q) => q.doneAt.localeCompare(p.doneAt));
+  h += '<div class="card"><h3>To fix <span class="m">'+rm(sum(a, x => x.budget))+'</span></h3>' + (a.length ? a.map(houseRow).join('') : empty('Nothing broken', 'Snap a photo when something needs fixing, like a leaking pipe or a broken door hinge. Give it a budget and how urgent it is.', 'Add a repair', 'house')) + '</div>';
+  if (done.length) h += '<details class="card"><summary>Fixed ('+done.length+')</summary>'+done.slice(0, 40).map(houseRow).join('')+'</details>'; }
+ else if (ui.house === 'service') { const a = svc.slice().sort((p, q) => svcDue(p).localeCompare(svcDue(q)));
+  h += '<div class="card"><h3>Servicing schedule <span class="m">'+rm(sum(svc, x => x.budget * 12 / (x.every || 12)))+' a year</span></h3>' + (a.length ? a.map(houseRow).join('') : empty('No servicing yet', 'Add things that need regular care: aircond every 6 months, water filter, car, gas tank, pest control, gutters.', 'Add servicing', 'house')) + '</div>' +
+   (a.length ? '' : '<div class="card"><h3>Quick add</h3><div class="chips">'+[['Aircond service',6,150],['Water filter change',6,120],['Pest control',6,200],['Gutter and roof check',12,150],['Water heater check',12,100],['Car service',6,350]].map(([n,e,b]) => '<button class="chip" data-svc-quick="'+esc(n)+'" data-e="'+e+'" data-b="'+b+'">+ '+esc(n)+'</button>').join('')+'</div></div>'); }
+ else { const a = openPl.slice().sort((p, q) => (p.by||'9999').localeCompare(q.by||'9999') || (URG_ORDER[p.urg]??2) - (URG_ORDER[q.urg]??2)), done = pl.filter(x => x.doneAt);
+  h += '<div class="card"><h3>Future plans <span class="m">'+rm(sum(a, x => x.budget))+' total</span></h3>' + (a.length ? a.map(houseRow).join('') : empty('No plans yet', 'Dream a little: swap out the sofa, build a kitchen cabinet, repaint the living room. Give each a budget and a target month.', 'Add a plan', 'house')) + '<p class="note">Tip: for a big plan, start a savings goal under Money with the same budget.</p></div>';
+  if (done.length) h += '<details class="card"><summary>Done ('+done.length+')</summary>'+done.map(houseRow).join('')+'</details>'; }
+ return h; }
+function houseDone(x){ const prev = strip(x);
+ if (x.kind === 'service') { const nx = addMonthsDate(t0(x), x.every || 6); api.upd('upkeep', x.id, {log: [...(x.log||[]), {d: today(), by: meId() || ''}].slice(-60), next: nx}); return toast(x.title + ' done. Next one ' + dShort(nx) + '.', {icon: 'ok', undo: () => api.set('upkeep', x.id, prev), action: x.budget ? {label: 'Log spending', fn: () => spendForm({date: today(), amt: x.budget, note: x.title, cat: (S.cats[0]||{}).id || ''})} : null, ms: 8000}); }
+ api.upd('upkeep', x.id, {doneAt: today(), cost: x.budget || 0});
+ toast((x.kind === 'plan' ? 'Done: ' : 'Fixed: ') + x.title + '. Alhamdulillah!', {icon: 'party', undo: () => api.set('upkeep', x.id, prev), action: x.budget ? {label: 'Log spending', fn: () => spendForm({date: today(), amt: x.budget, note: x.title, cat: (S.cats[0]||{}).id || ''})} : null, ms: 8000}); }
+const t0 = x => { const d = svcDue(x); return d > today() ? d : today(); };
 /* ---------- done list and rewards ---------- */
 const ePts = (e, c) => e.p != null ? Number(e.p) || 0 : Number(c.pts) || 0;
 const monOf = t => addDays(t, -((pd(t).getDay()+6)%7));
@@ -925,7 +980,7 @@ function toggleItem(id, i){ const l = byId('lists', id); if (!l) return; const i
 function vPlan(){ return '<div class="seg">'+[['calendar','Calendar'],['meals','Meals'],['lists','Lists']].map(([v,l]) => '<button class="'+(ui.plan===v?'on':'')+'" data-plan="'+v+'">'+l+'</button>').join('')+'</div>' + (ui.plan === 'calendar' ? vCal() : ui.plan === 'lists' ? vLists() : vMeals()); }
 
 /* ---------- render ---------- */
-const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type']};
+const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type'], house:['House','Repairs, servicing and future plans']};
 function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
@@ -940,7 +995,7 @@ function render(){ if (!render.rolling) { render.rolling = true; try { rollMisse
  else if (mode === 'denied') body = '<div class="card">'+empty('This account is not on the family list', esc(user && user.email)+' can\'t open this household. Sign in with your family Google account instead.', 'Use another account', 'signout')+'</div>';
  else { if (mode === 'local') body += '<div class="banner">Demo mode: changes are kept in this browser only.</div>'; if (mode === 'db' && user && !meId() && S.members.length) body += '<div class="banner"><b>Which one are you?</b> Tap your name so the app knows it is you. '+S.members.filter(m => !m.email && m.role !== 'Child').map(m => '<button class="chip" data-iam="'+esc(m.id)+'" style="margin:6px 6px 0 0">'+esc(m.name)+'</button>').join('')+'<button class="chip" data-act="addme" style="margin:6px 0 0">I am not listed, add me</button></div>';
   if (slow && !loaded && mode === 'db') body += '<div class="banner">Offline: showing what is saved on this phone. Changes will sync when you are back online.</div>';
-  body += ({home:vHome, chores:vChores, money:vMoney, plan:vPlan, groceries:vGroceries, tax:vTax})[ui.tab](); }
+  body += ({home:vHome, chores:vChores, money:vMoney, plan:vPlan, groceries:vGroceries, tax:vTax, house:vHouse})[ui.tab](); }
  $('#main').innerHTML = body;
  document.querySelectorAll('nav.tabs a').forEach(x => x.classList.toggle('on', x.dataset.t === ui.tab));
  const fresh = meId() ? S.chores.filter(c => c.newFor === meId()) : []; const ct = document.querySelector('nav.tabs a[data-t=chores]'); if (ct) ct.classList.toggle('dot', fresh.length > 0);
@@ -954,8 +1009,8 @@ let slow = false;
 
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
-document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-house],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
+ if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -983,6 +1038,11 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.cm) { ui.calMonth = addMonths(ui.calMonth, +d.cm); return render(); }
  if (d.wk) { ui.week += +d.wk; return render(); }
  if (d.balance) return balanceForm(d.balance);
+ if (d.houseSeg) { ui.house = d.houseSeg; return render(); }
+ if (d.editHouse) return houseForm(byId('upkeep', d.editHouse));
+ if (d.houseDone) return houseDone(byId('upkeep', d.houseDone));
+ if (d.houseUndo) return api.upd('upkeep', d.houseUndo, {doneAt: null});
+ if (d.svcQuick) { const e = Number(d.e); api.add('upkeep', {kind: 'service', title: d.svcQuick, area: '', budget: Number(d.b), note: '', urg: '', by: '', who: '', every: e, next: addMonthsDate(today(), 0), vendor: '', log: [], addedBy: meId() || '', at: today(), ex: false}); return toast('Added ' + d.svcQuick + '. Tap it to set the real date and price.', {icon: 'ok'}); }
  if (d.choreSeg) { ui.chore = d.choreSeg; return render(); }
  if (d.doneRange) { ui.doneRange = d.doneRange; return render(); }
  if (d.undoDone) { const c = byId('chores', d.undoDone); if (!c) return; const prev = strip(c); const done = (c.done||[]).filter((_, i) => i !== Number(d.i)); const u = {done}; if (c.freq === 'once') u.doneAt = null; api.upd('chores', c.id, u); return toast('Marked not done', {undo: () => api.set('chores', c.id, prev)}); }
@@ -1008,10 +1068,10 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.mo) { ui.month = addMonths(ui.month, +d.mo); return render(); }
 });
 document.addEventListener('submit', e => { const f = e.target.closest('[data-ladd]'); if (!f) return; e.preventDefault(); const t = f.t.value.trim(); if (!t) return; const l = byId('lists', f.dataset.ladd); api.upd('lists', l.id, {items: [...(l.items||[]), {t, done:false}]}); ui.focusList = l.id; setTimeout(() => { const nf = document.querySelector('[data-ladd="'+l.id+'"] input'); if (nf) nf.focus(); }, 30); });
-$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => ui.chore === 'rewards' ? rewardForm() : choreForm(),groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm(), pockets: () => giveForm()})[ui.money]()}[ui.tab];
+$('#fab').onclick = () => { const f = {plan: () => ui.plan === 'calendar' ? eventForm() : ui.plan === 'lists' ? listForm() : dishesForm(), chores: () => ui.chore === 'rewards' ? rewardForm() : choreForm(), house: () => houseForm(), groceries: () => $('#gName').focus(), tax: () => receiptForm(), money: () => ({budget: () => spendForm(), bills: () => billForm(), savings: () => goalForm(), pockets: () => giveForm()})[ui.money]()}[ui.tab];
  if (f) return f();
- openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button><button type="button" data-q="list">List or note</button></div>'});
- document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd'), list: () => listForm()})[b.dataset.q](); }); };
+ openSheet({title:'Add', body:'<div class="menu"><button type="button" data-q="chore">Chore</button><button type="button" data-q="spend">Spending</button><button type="button" data-q="bill">Commitment</button><button type="button" data-q="goal">Savings goal</button><button type="button" data-q="grocery">Grocery item</button><button type="button" data-q="receipt">Tax receipt</button><button type="button" data-q="event">Calendar event</button><button type="button" data-q="meal">Today\'s dinner</button><button type="button" data-q="list">List or note</button><button type="button" data-q="house">House repair or plan</button></div>'});
+ document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { closeSheet(); ({chore: () => choreForm(), spend: () => spendForm(), bill: () => billForm(), goal: () => goalForm(), grocery: () => { location.hash = 'groceries'; setTimeout(() => $('#gName') && $('#gName').focus(), 50); }, receipt: () => receiptForm(), event: () => eventForm(), meal: () => mealForm(today(), 'd'), list: () => listForm(), house: () => houseForm()})[b.dataset.q](); }); };
 function copyList(){ const need = S.groceries.filter(g => g.st !== 'ok'); const txt = 'Shopping list\n' + AISLES.map(a => need.filter(g => (g.aisle||'Other') === a).map(g => '- ' + g.name + (g.qty ? ' (' + g.qty + ')' : '')).join('\n')).filter(Boolean).join('\n'); try { navigator.clipboard.writeText(txt).then(() => toast('List copied. Paste it into WhatsApp.'), () => toast('Could not copy here.')); } catch(e) { toast('Could not copy here.'); } }
 function route(){ const h = location.hash.slice(1); ui.tab = TITLES[h] ? h : 'home'; if (ui.tab === 'chores' && meId()) setTimeout(() => S.chores.filter(c => c.newFor === meId()).forEach(c => api.upd('chores', c.id, {newFor: ''})), 4000); window.scrollTo(0,0); render(); }
 addEventListener('hashchange', route);
