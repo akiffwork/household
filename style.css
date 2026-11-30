@@ -220,3 +220,4 @@ body:has(#sheet:not([hidden])) #toasts{bottom:auto;top:calc(env(safe-area-inset-
 .notebody{white-space:normal;line-height:1.6;background:var(--mangoSoft);border-radius:12px;padding:12px 14px;transform:rotate(-.4deg)}
 nav.tabs a.dot::after{content:"";position:absolute;top:6px;left:calc(50% + 10px);width:9px;height:9px;border-radius:50%;background:var(--chili);box-shadow:0 0 0 2px var(--card)}
 .row.fresh{background:color-mix(in srgb,var(--mango) 16%,transparent);border-radius:12px;margin:0 -8px;padding-left:8px;padding-right:8px}
+.themeb{width:40px;padding:0;display:grid;place-items:center}

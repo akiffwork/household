@@ -346,8 +346,19 @@ function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
   const rp = $('#rOpenPdf'); if (rp) rp.onclick = async () => { const u = await show(); if (u) window.open(u, '_blank'); };
   $('#rShare').onclick = () => shareFile(r); } }
 
+/* ---------- day / night ---------- */
+const THEME_ICON = {auto:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>', light:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>', dark:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'};
+const themePref = () => { try { return localStorage.getItem('rumah:theme') || 'auto'; } catch(e) { return 'auto'; } };
+const themeName = () => ({auto:'Auto (follows phone)', light:'Day', dark:'Night'})[themePref()];
+function applyTheme(){ const t = themePref(); if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+ const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#7f4a37' : '#c97a5b'; }
+function setTheme(t){ try { localStorage.setItem('rumah:theme', t); } catch(e) {} applyTheme(); render(); }
+function cycleTheme(){ const order = ['auto','light','dark']; setTheme(order[(order.indexOf(themePref()) + 1) % 3]); toast('Theme: ' + themeName(), {icon:'info', ms: 2500}); }
+applyTheme(); try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch(e) {}
+
 function settingsForm(){ const s = settings();
  openSheet({title:'Household', submit:'Save', body:
+ '<label>Look</label><div class="chips" style="margin-bottom:0">'+[['auto','Auto'],['light','Day'],['dark','Night']].map(([v,l]) => '<button type="button" class="chip'+(themePref()===v?' on':'')+'" data-themeset="'+v+'">'+THEME_ICON[v]+l+'</button>').join('')+'</div><p class="note">Auto follows your phone\'s dark mode. Saved on this phone only.</p>' +
  field('Household name', inp('hname', s.name, 'placeholder="e.g. Rumah Akeep"')) +
  (me() ? '<label>My money ('+esc(me().name)+')</label><div class="two"><div>'+field('Take-home income (RM), private', inp('myinc', myMoney.income, 'inputmode="decimal" placeholder="After EPF, SOCSO, PCB"'))+'</div><div>'+field('Chip in to household (RM)', inp('mychip', me().chip, 'inputmode="decimal" placeholder="Each month"'))+'</div></div><p class="note">Only you can see your income. Your chip-in is shown to both of you and funds the household pot.</p>' : '') +
  '<label>Family members</label>' + (S.members.length ? S.members.map(m => '<div class="row" style="flex-wrap:wrap">'+av(m.id)+'<div class="main" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,8em);gap:8px"><input name="mn_'+esc(m.id)+'" value="'+esc(m.name)+'" aria-label="Name"><select name="mr_'+esc(m.id)+'" aria-label="Role">'+opt('', 'Role', m.role || '')+ROLES.map(r => opt(r, r, m.role)).join('')+'</select><input name="me_'+esc(m.id)+'" value="'+esc(m.email)+'" type="email" placeholder="Google email they sign in with" aria-label="Google email" style="grid-column:1/-1"'+(m.role === 'Child' ? ' hidden' : '')+'></div>'+(m.id === meId() ? '<span class="tag ok">You</span>' : '<button type="button" class="link" data-rm="'+esc(m.id)+'" style="color:var(--chili)">Remove</button>')+'</div>').join('') + '<p class="note">Give each adult the Google email they sign in with, so the app knows who is who. Children need only a name.</p>' : '<p class="note">Nobody added yet.</p>') +
@@ -601,7 +612,7 @@ const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores',
 function render(){
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
- let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><button class="gear" data-act="settings">Household</button></div>';
+ let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="theme" aria-label="Theme: '+themeName()+'. Tap to change" title="'+themeName()+'">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="settings">Household</button></div></div>';
  top += ui.tab === 'home' ? moneyHeader(ym(today())) : '<h1 class="tabtitle">'+TITLES[ui.tab][0]+'</h1><div class="sub">'+TITLES[ui.tab][1]+'</div>';
  $('#top').innerHTML = top;
  let body = '';
@@ -626,7 +637,8 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-list],[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.themeset) { setTheme(d.themeset); document.querySelectorAll('[data-themeset]').forEach(b => b.classList.toggle('on', b.dataset.themeset === d.themeset)); return; }
  if (d.view) { ui.view = d.view; return render(); }
  if (d.scope) { ui.scope = d.scope; return render(); }
  if (d.iam) { api.upd('members', d.iam, {email: user.email.toLowerCase()}); return toast('Hi ' + mName(d.iam) + '! The app will remember you.', {icon:'heart'}); }
