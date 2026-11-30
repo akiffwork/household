@@ -11,3 +11,6 @@ export const firebaseConfig = {
 
 // All household data lives under households/<HOUSEHOLD> in Firestore.
 export const HOUSEHOLD = 'rumah';
+
+// Google OAuth web client ID, used to copy receipts to Google Drive. Leave empty to turn that off.
+export const googleClientId = '';

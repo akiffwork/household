@@ -1,4 +1,4 @@
-import { firebaseConfig, HOUSEHOLD } from './config.js';
+import { firebaseConfig, HOUSEHOLD, googleClientId } from './config.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -189,6 +189,56 @@ async function shareFile(r){ try { const u = await getFileUrl(r.file); const blo
  if (navigator.canShare && navigator.canShare({files: [file]})) { try { await navigator.share({files: [file], title: file.name}); } catch(e) {} return; }
  const a = document.createElement('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); } catch(e) { toast('Could not open the file. Go online once so it can download.'); } }
 
+/* ---------- automatic copy of receipts to the shared Google Drive folder ----------
+   Uses the drive.file permission: the app only sees the folder each person picks once, and files it made. */
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+let gTok = null, gTokExp = 0, tokenClient = null, driveBusy = false;
+const driveCfg = () => settings().drive || {};
+const pickedKey = () => 'rumah:drivePicked:' + (user ? user.email : 'demo');
+const pickedHere = () => { try { return localStorage.getItem(pickedKey()) === driveCfg().root; } catch(e) { return false; } };
+const driveAvail = () => !!(googleClientId && user && !DEMO);
+const driveReady = () => driveAvail() && !!driveCfg().root && pickedHere();
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+let gisP = null;
+function loadGoogle(){ return gisP || (gisP = Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]).catch(e => { gisP = null; throw e; })); }
+// Must be called straight from a tap: the first time, Google shows a small permission window.
+function getToken(){ if (gTok && Date.now() < gTokExp) return Promise.resolve(gTok);
+ if (!window.google || !google.accounts) return Promise.reject({code:'not_loaded'});
+ return new Promise((ok, no) => {
+  if (!tokenClient) tokenClient = google.accounts.oauth2.initTokenClient({client_id: googleClientId, scope: DRIVE_SCOPE, callback: () => {}});
+  tokenClient.callback = r => { if (r.error) return no({code: r.error}); gTok = r.access_token; gTokExp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000; ok(gTok); };
+  tokenClient.error_callback = e => no({code: e && e.type || 'popup'});
+  tokenClient.requestAccessToken({prompt: '', login_hint: user ? user.email : undefined}); }); }
+function pickFolder(){ const tp = getToken();
+ return tp.then(tok => new Promise((ok, no) => gapi.load('picker', {callback: () => {
+  const P = google.picker; const mine = new P.DocsView(P.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes('application/vnd.google-apps.folder').setParent('root');
+  const shared = new P.DocsView(P.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes('application/vnd.google-apps.folder').setOwnedByMe(false);
+  new P.PickerBuilder().setTitle('Choose the receipts folder').addView(mine).addView(shared).setOAuthToken(tok).setDeveloperKey(firebaseConfig.apiKey).setAppId(firebaseConfig.messagingSenderId)
+   .setCallback(d => { if (d.action === P.Action.PICKED) { const f = d.docs[0]; ok({root: f.id, name: f.name, url: f.url || 'https://drive.google.com/drive/folders/' + f.id}); } else if (d.action === P.Action.CANCEL) no({code:'cancel'}); }).build().setVisible(true); }, onerror: () => no({code:'not_loaded'}) }))); }
+async function chooseDriveFolder(){ try { const f = await pickFolder(); try { localStorage.setItem('rumah:drivePicked:' + user.email, f.root); } catch(e) {}
+  api.set('settings', 'home', {...strip(settings()), drive: {...driveCfg(), ...f}}); toast('Receipts will copy to ' + f.name); setTimeout(render, 100); copyPending(true); }
+ catch(e) { if (e.code !== 'cancel') toast(driveErr(e)); } }
+function driveErr(e){ const c = e && e.code; return c === 'not_loaded' ? 'Google Drive did not load. Check your connection.' : c === 'popup_closed' || c === 'popup_failed_to_open' || c === 'popup' ? 'Allow the Google window to open, then try again.' : c === 'access_denied' ? 'Drive permission was not given.' : c === 'nofolder' ? 'Choose the Drive folder again on this phone (Household).' : 'Could not copy to Google Drive' + (c ? ' (' + c + ')' : '') + '.'; }
+async function driveUpload(tok, blob, type, name){
+ const meta = {name, parents: [driveCfg().root], mimeType: type};
+ const fd = new FormData(); fd.append('metadata', new Blob([JSON.stringify(meta)], {type: 'application/json'})); fd.append('file', blob);
+ const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink', {method: 'POST', headers: {Authorization: 'Bearer ' + tok}, body: fd});
+ if (res.status === 401) { gTok = null; throw {code:'expired'}; }
+ if (res.status === 404 || res.status === 403) { try { localStorage.removeItem(pickedKey()); } catch(e) {} throw {code:'nofolder'}; }
+ if (!res.ok) throw {code: 'http_' + res.status};
+ const j = await res.json(); return {id: j.id, url: safeUrl(j.webViewLink) || 'https://drive.google.com/file/d/' + j.id + '/view'}; }
+async function copyOne(tok, r, blob){ if (!blob) blob = await (await fetch(await getFileUrl(r.file))).blob();
+ const g = await driveUpload(tok, blob, r.file.type, fileName(r)); api.upd('tax', r.id, {drive: g}); return g; }
+const pendingDrive = () => S.tax.filter(r => r.file && !r.drive && !r.ex);
+// interactive: true only when called from a tap (may show the Google window).
+async function copyPending(interactive){ if (!driveReady() || driveBusy || !navigator.onLine) return; const list = pendingDrive(); if (!list.length) return;
+ if (!interactive && !(gTok && Date.now() < gTokExp)) return;
+ driveBusy = true; let n = 0;
+ try { const tok = await getToken(); for (const r of list) { try { await copyOne(tok, r); n++; } catch(e) { if (e.code === 'nofolder' || e.code === 'expired') throw e; } } if (n) toast('Copied ' + n + ' receipt' + (n === 1 ? '' : 's') + ' to Google Drive'); }
+ catch(e) { if (interactive) toast(driveErr(e)); }
+ finally { driveBusy = false; render(); } }
+addEventListener('online', () => copyPending(false));
+
 function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
  openSheet({title: r.id ? 'Tax receipt' : 'Add tax receipt', submit: r.id ? 'Save' : 'Save receipt', body:
  (r.file ? '<div style="margin:4px 0 8px">'+(String(r.file.type).startsWith('image/') ? '<a id="rOpen" href="#" ><img id="rImg" src="'+esc(r.file.thumb||'')+'" alt="Receipt" style="max-height:260px;min-width:80px;border-radius:12px;background:var(--card)"></a>' : '<button type="button" class="btn ghost" id="rOpenPdf">Open '+esc(r.file.name || 'PDF')+'</button>')+'</div><p style="margin:0 0 6px"><button type="button" class="link" id="rShare">Save or share this receipt (Google Drive, WhatsApp...)</button></p>' : '') +
@@ -201,10 +251,14 @@ function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
  onDelete: r.id ? () => { api.del('tax', r.id); delFile(r.file); toast('Receipt deleted'); } : null,
  onSubmit: async f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, merchant: f.merchant.value.trim(), who: f.who.value};
   const file = f.file && f.file.files[0];
+  const tokP = file && driveReady() && navigator.onLine ? getToken() : null; if (tokP) tokP.catch(() => {});
   if (file) { $('#upmsg').textContent = 'Preparing ' + file.name + '...'; $('#sheetOk').disabled = true;
-   try { const p = await prepFile(file); d.file = await putFile(p.blob, p.type, file.name, p.thumb); if (r.file) delFile(r.file); }
+   try { const p = await prepFile(file); d.file = await putFile(p.blob, p.type, file.name, p.thumb); d.blob = p.blob; if (r.file) delFile(r.file); }
    catch(e) { $('#sheetOk').disabled = false; $('#upmsg').textContent = e && e.code === 'too_large' ? 'That PDF is over 4.5 MB. Try a photo of it instead.' : e && e.code === 'unsupported_type' ? 'Use a photo (JPG, PNG) or a PDF.' : 'Could not read that file. Try again.'; return false; } }
-  if (r.id) api.upd('tax', r.id, d); else api.set('tax', rid(), {...d, ex:false}); toast('Receipt saved'); } });
+  const blob = d.blob; delete d.blob; if (d.file) d.drive = null; const id = r.id || rid();
+  if (r.id) api.upd('tax', r.id, d); else api.set('tax', id, {...d, ex:false});
+  if (tokP && blob) { toast('Receipt saved. Copying to Google Drive...'); tokP.then(tok => copyOne(tok, {...r, ...d, id}, blob)).then(() => toast('Receipt saved and copied to Google Drive'), e => toast('Receipt saved. ' + driveErr(e) + ' It will copy later.')); }
+  else toast(file && driveCfg().root ? 'Receipt saved. It will copy to Google Drive when you are online.' : 'Receipt saved'); } });
  if (r.file) { const show = async () => { try { return await getFileUrl(r.file); } catch(e) { toast('This receipt has not downloaded yet. Go online once.'); return ''; } };
   const img = $('#rImg'); if (img) show().then(u => { if (u && $('#rImg') === img) img.src = u; });
   const ro = $('#rOpen'); if (ro) ro.onclick = async e => { e.preventDefault(); const u = await show(); if (u) window.open(u, '_blank'); };
@@ -219,10 +273,10 @@ function settingsForm(){ const s = settings();
  field('Add someone', '<div class="two" style="grid-template-columns:minmax(0,1fr) auto">'+inp('newm','','placeholder="Name" autocomplete="off"')+'<button type="button" class="btn" id="addm">Add</button></div>') +
  '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
  '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
- field('Google Drive folder for receipts (optional link)', inp('drive', (s.drive||{}).url, 'type="url" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"')) +
+ (driveAvail() ? '<label>Google Drive copy of receipts</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone. New receipts copy there by themselves.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared receipts folder. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' : '') +
  '<p class="note">'+(user ? 'Signed in as '+esc(user.email)+'. Everything syncs between your phones and works offline. <button type="button" class="link" data-act="signout">Sign out</button>' : 'Demo mode: changes stay in this browser only.')+'</p>' +
  '<p class="note">To install: open this page in Chrome on Android and tap Install app (or menu, Add to Home screen). On iPhone, open it in Safari, tap Share, then Add to Home Screen.</p>',
- onSubmit: f => { S.members.forEach(m => { const el = f['mn_'+m.id]; const n = el && el.value.trim(); if (n && n !== m.name) api.upd('members', m.id, {name: n}); }); addMember(f); const dv = safeUrl(f.drive.value.trim()); api.set('settings', 'home', {...strip(settings()), name: f.hname.value.trim(), income: num(f.income.value), drive: {...(settings().drive||{}), url: dv}}); } });
+ onSubmit: f => { S.members.forEach(m => { const el = f['mn_'+m.id]; const n = el && el.value.trim(); if (n && n !== m.name) api.upd('members', m.id, {name: n}); }); addMember(f); api.set('settings', 'home', {...strip(settings()), name: f.hname.value.trim(), income: num(f.income.value)}); } });
  const f = $('#sheetForm').elements;
  $('#addm').onclick = () => { addMember(f); setTimeout(settingsForm, 60); };
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
@@ -314,11 +368,15 @@ function vTax(){ const years = [...new Set([new Date().getFullYear(), ...S.tax.m
  const rs = S.tax.filter(r => String(r.date).startsWith(y)); const tot = sum(rs, r => r.amt);
  let h = '<div class="chips">'+years.map(x => '<button class="chip'+(x===y?' on':'')+'" data-year="'+x+'">'+x+'</button>').join('')+'</div>';
  h += '<div class="stats"><div class="stat"><div class="l">Receipts in '+y+'</div><div class="v">'+rs.length+'</div></div><div class="stat"><div class="l">Total spent</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Claimable, about</div><div class="v">'+rm(sum(RELIEF, r => { const s = sum(rs.filter(x => x.cat === r[0]), x => x.amt); return r[2] ? Math.min(s, r[2]) : (r[0] === 'other' ? 0 : s); }))+'</div></div></div>';
- if (!S.tax.length) return h + '<div class="card">'+empty('Your tax folder is empty', 'Snap a photo or upload a PDF of each receipt you can claim: books, gadgets, medical, kindergarten, SSPN, insurance. File them by relief type so e-Filing takes minutes.', 'Add a receipt', 'receipt')+'</div>';
+ if (!S.tax.length) return (driveAvail() && !pickedHere() ? '<div class="banner">Copy receipts to Google Drive automatically. <button class="link" data-act="drivepick">'+(driveCfg().root ? 'Connect on this phone' : 'Choose the folder')+'</button></div>' : '') + h + '<div class="card">'+empty('Your tax folder is empty', 'Snap a photo or upload a PDF of each receipt you can claim: books, gadgets, medical, kindergarten, SSPN, insurance. File them by relief type so e-Filing takes minutes.', 'Add a receipt', 'receipt')+'</div>';
  const used = RELIEF.filter(r => rs.some(x => x.cat === r[0]));
  h += '<div class="card"><h3>Relief used in '+y+'</h3>' + (used.length ? used.map(r => { const s = sum(rs.filter(x => x.cat === r[0]), x => x.amt); const p = r[2] ? s/r[2]*100 : 0; return '<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-weight:600">'+esc(r[1])+'</b><span class="amt">'+rm(s)+(r[2] ? ' <span class="m">/ '+rm(r[2])+'</span>' : '')+'</span></div>'+(r[2] ? '<div class="bar"><i class="'+(p>=100?'warn':'')+'" style="width:'+Math.min(100,p).toFixed(1)+'%"></i></div>' : '')+(p > 100 ? '<div class="m" style="color:var(--muted)">Over the cap by '+rm(s-r[2])+'; only '+rm(r[2])+' counts.</div>' : '')+'</div>'; }).join('') : '<div class="m" style="color:var(--muted)">No receipts for '+y+' yet.</div>') + '<p class="note">Caps are approximate, from LHDN\'s YA2025 relief list, and some are shared or per person. Check hasil.gov.my before filing. Keep receipts for 7 years.</p></div>';
  h += '<div class="card"><h3>Receipts</h3>' + (rs.length ? rs.slice().sort((a,b) => b.date.localeCompare(a.date)).map(r => '<div class="row"><div class="thumb">'+(r.file ? (r.file.thumb ? '<img src="'+esc(r.file.thumb)+'" alt="">' : 'PDF') : 'NO FILE')+'</div><div class="main" data-edit-tax="'+esc(r.id)+'"><div class="t">'+esc(r.merchant || (RMAP[r.cat]||RMAP.other)[1])+'</div><div class="m">'+esc(dShort(r.date))+' · '+esc((RMAP[r.cat]||RMAP.other)[1])+(r.who ? ' · '+esc(mName(r.who)) : '')+'</div></div><div style="text-align:right"><div class="amt">'+rm2(r.amt)+'</div>'+(r.drive ? '<span class="tag ok">Drive</span>' : '')+'</div></div>').join('') : '<div class="m" style="color:var(--muted)">Nothing for '+y+'.</div>') + '</div>';
- const dr = settings().drive; if (dr && safeUrl(dr.url)) h += '<p class="note">'+'Receipts are kept in the app. To keep a copy in Drive, open one and tap Save or share. '+'<a class="link" href="'+esc(safeUrl(dr.url))+'" target="_blank" rel="noopener">Open the Drive folder</a></p>';
+ const dr = driveCfg(), pend = pendingDrive().length;
+ if (driveAvail()) { if (!dr.root) h = '<div class="banner">Copy receipts to Google Drive automatically. <button class="link" data-act="drivepick">Choose the folder</button></div>' + h;
+  else if (!pickedHere()) h = '<div class="banner">Connect Google Drive on this phone so your receipts copy to '+esc(dr.name || 'the shared folder')+'. <button class="link" data-act="drivepick">Connect</button></div>' + h;
+  else if (pend) h = '<div class="banner">'+pend+' receipt'+(pend === 1 ? ' is' : 's are')+' not in Google Drive yet. <button class="link" data-act="drivecopy">'+(driveBusy ? 'Copying...' : 'Copy now')+'</button></div>' + h; }
+ if (dr.root && safeUrl(dr.url)) h += '<p class="note">Receipts copy to '+esc(dr.name || 'your Drive folder')+'. <a class="link" href="'+esc(safeUrl(dr.url))+'" target="_blank" rel="noopener">Open the Drive folder</a></p>';
  return h; }
 
 /* ---------- calendar ---------- */
@@ -417,7 +475,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-chore],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({settings: settingsForm, chore: () => choreForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.money) { ui.money = d.money; if (t.tagName !== 'A') render(); return; }
  if (d.plan) { ui.plan = d.plan; if (t.tagName !== 'A') render(); return; }
  if (d.pick !== undefined && ui.mealCtx) { setMeal(ui.mealCtx[0], ui.mealCtx[1], d.pick); closeSheet(); return; }
@@ -489,7 +547,8 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
  FB.getRedirectResult(auth).catch(e => toast(authMsg(e)));
  let unsubs = [], timer;
  FB.onAuthStateChanged(auth, u => { user = u; unsubs.forEach(f => f()); unsubs = []; clearTimeout(timer); COLS.forEach(c => S[c] = []); loaded = false; slow = false;
-  if (!u) { mode = 'signin'; return render(); }
+  if (!u) { mode = 'signin'; gTok = null; return render(); }
+  if (googleClientId) loadGoogle().catch(() => {});
   mode = 'loading'; render(); timer = setTimeout(() => { slow = true; render(); }, 8000);
   unsubs = COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { S[c] = s.docs.map(x => ({id: x.id, ...x.data()})); if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
    e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); }));
