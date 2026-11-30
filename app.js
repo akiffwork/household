@@ -39,8 +39,9 @@ const RELIEF = [
 const RMAP = Object.fromEntries(RELIEF.map(r => [r[0], r]));
 
 /* ---------- dates & money ---------- */
-const iso = d => d.toLocaleDateString('en-CA');
-const today = () => iso(new Date());
+const iso = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+// Today's date in Malaysia, whatever the phone's time zone or locale.
+const today = () => { try { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Kuala_Lumpur', year:'numeric', month:'2-digit', day:'2-digit'}).formatToParts(new Date()).map(x => [x.type, x.value])); return p.year + '-' + p.month + '-' + p.day; } catch(e) { return iso(new Date()); } };
 const pd = s => { const [y,m,d] = String(s).split('-').map(Number); return new Date(y, (m||1)-1, d||1); };
 const ym = s => String(s).slice(0,7);
 const addDays = (s,n) => { const d = pd(s); d.setDate(d.getDate()+n); return iso(d); };
@@ -562,6 +563,12 @@ function extraForm(e){ const k = (e && e.k) || ui.month || ym(today()); e = e ||
   onDelete: e.id ? () => { const prev = strip(e); api.del('extras', e.id); toast('Extra chip-in removed', () => api.set('extras', e.id, prev)); } : null,
   onSubmit: f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, who: f.who.value, k: f.k.value || k, note: f.note.value.trim()};
    if (e.id) api.upd('extras', e.id, d); else { api.add('extras', {...d, at: new Date().toISOString(), ex: false}); toast('Terima kasih! ' + rm(amt) + ' extra added to ' + mLabel(d.k), {icon:'heart'}); } } }); }
+
+// The app can stay open for days on a phone: when the date changes, jump the calendar and money views back to today.
+let lastDay = today();
+function dayRollover(){ const t = today(); if (t === lastDay) return; lastDay = t; ui.month = ym(t); ui.calMonth = ym(t); ui.day = null; render(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) dayRollover(); });
+setInterval(dayRollover, 60000);
 
 /* ---------- clock (Malaysia time) ---------- */
 const TZ = 'Asia/Kuala_Lumpur';
