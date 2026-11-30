@@ -17,4 +17,4 @@ export const googleClientId = '237180193744-ndj2ptnnvstr1gg5ncp6t9p0f0litdsm.app
 
 // Web Push certificate key pair (Firebase console > Project settings > Cloud Messaging > Web Push certificates).
 // Leave empty to turn off pushes when the app is closed.
-export const vapidKey = '';
+export const vapidKey = 'BGRFvLNENvmJk1joLs_4FQiyO5vAFo5TgohgTKGWFu--RMXJD0YeazHwlikOPzpwpzVfRRerf7V2Hym-ghc87qs';
