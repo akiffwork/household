@@ -169,7 +169,7 @@ function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; ope
  onSubmit: f => { const title = f.title.value.trim(); if (!title) { f.title.focus(); return false; } const d = {title, who: f.who.value, freq: f.freq.value, due: f.due.value || today(), pts: num(f.pts.value), rotate: f.rotate.checked}; if (!c.id || d.who !== c.who) { d.by = meId(); d.newFor = d.who && d.who !== meId() ? d.who : ''; } if (c.id) api.upd('chores', c.id, d); else api.add('chores', {...d, done: [], ex: false}); } }); }
 
 function completeChore(c){
- const prev = strip(c); const by = c.who || meId(); const done = [...(c.done||[]), {d: today(), by, p: Number(c.pts)||0}].slice(-1000);
+ const prev = strip(c); const by = c.who || meId(); const full = Number(c.pts)||0, late = !!c.due && c.due < today(); const done = [...(c.done||[]), {d: today(), by, p: late ? full / 2 : full, due: c.due || today(), late}].slice(-1000);
  if (c.freq === 'once') api.upd('chores', c.id, {doneAt: today(), done});
  else { let who = c.who; if (c.rotate && S.members.length) { const i = S.members.findIndex(m => m.id === c.who); who = S.members[(i+1) % S.members.length].id; } api.upd('chores', c.id, {due: nextDue(c.due || today(), c.freq), done, who}); }
  const undo = () => api.set('chores', c.id, prev);
@@ -673,7 +673,22 @@ const monOf = t => addDays(t, -((pd(t).getDay()+6)%7));
 const doneLog = from => { const out = []; S.chores.forEach(c => (c.done||[]).forEach((e, i) => { if (e.d >= from) out.push({c, e, i}); })); return out.sort((a, b) => b.e.d.localeCompare(a.e.d) || a.c.title.localeCompare(b.c.title)); };
 const earned = id => S.chores.reduce((n, c) => n + (c.done||[]).filter(e => (e.by||'') === id).reduce((s, e) => s + ePts(e, c), 0), 0);
 const spentPts = id => sum(S.redeems.filter(r => r.who === id), r => r.cost);
-const ptsLeft = id => earned(id) - spentPts(id);
+// Kid-friendly points: late chores earn half, a clean week earns a bonus, unspent points grow every Monday.
+const PTS_START = '2026-11-30', WEEK_BONUS = 5, INTEREST = 0.05;
+const earnedIn = (id, a, b) => S.chores.reduce((n, c) => n + (c.done||[]).filter(e => (e.by||'') === id && e.d >= a && e.d <= b).reduce((s, e) => s + ePts(e, c), 0), 0);
+const redeemedIn = (id, a, b) => sum(S.redeems.filter(r => r.who === id && (r.at||'') >= a && (r.at||'') <= b), r => r.cost);
+// A clean week: they finished at least one chore due that week, everything due that week was done on time, and nothing is left open.
+function cleanWeek(id, w){ const end = addDays(w, 6); let n = 0, ok = true;
+ S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') !== id || !e.due || e.due < w || e.due > end) return; n++; if (e.late || e.d > e.due) ok = false; }); if (choreOpen(c) && c.who === id && c.due && c.due >= w && c.due <= end) ok = false; });
+ return ok && n > 0; }
+function ptsBook(id){ const t = today(), cur = monOf(t); let bal = earnedIn(id, '', addDays(PTS_START, -1)) - redeemedIn(id, '', addDays(PTS_START, -1)), interest = 0, bonus = 0, lastInt = 0, lastBonus = 0;
+ for (let w = PTS_START, n = 0; w <= cur && n < 520; w = addDays(w, 7), n++) {
+  if (w > PTS_START) { const prevW = addDays(w, -7); lastBonus = cleanWeek(id, prevW) ? WEEK_BONUS : 0; bonus += lastBonus; bal += lastBonus; lastInt = bal > 0 ? Math.floor(bal * INTEREST) : 0; interest += lastInt; bal += lastInt; }
+  bal += earnedIn(id, w, addDays(w, 6)) - redeemedIn(id, w, addDays(w, 6)); }
+ return {bal: Math.round(bal * 10) / 10, interest: Math.round(interest * 10) / 10, bonus, lastInt, lastBonus}; }
+const ptsLeft = id => ptsBook(id).bal;
+// This week so far, for the "keep going" nudge.
+const weekStatus = id => { const w = monOf(today()), end = addDays(w, 6); let late = 0, left = 0; S.chores.forEach(c => { (c.done||[]).forEach(e => { if ((e.by||'') === id && e.due >= w && e.due <= end && (e.late || e.d > e.due)) late++; }); if (choreOpen(c) && c.who === id && c.due && c.due <= end) left++; }); return {late, left}; };
 const ptsTxt = n => n + ' pt' + (n == 1 ? '' : 's');
 function vDone(){ const t = today(), from = ui.doneRange === 'week' ? monOf(t) : t;
  const log = doneLog(from).filter(x => ui.who === 'all' || (x.e.by||'') === ui.who);
@@ -684,12 +699,12 @@ function vDone(){ const t = today(), from = ui.doneRange === 'week' ? monOf(t) :
  if (!log.length) h += '<div class="card"><div class="m" style="color:var(--muted)">Nothing ticked off '+(ui.doneRange === 'week' ? 'since Monday' : 'today')+' yet.</div></div>';
  else { const days = [...new Set(log.map(x => x.e.d))];
   h += days.map(d => { const rows = log.filter(x => x.e.d === d);
-   return '<div class="card"><h3>'+(d === t ? 'Today' : d === addDays(t,-1) ? 'Yesterday' : esc(dShort(d)))+' <span class="m">'+rows.length+' done</span></h3>'+rows.map(({c, e, i}) => '<div class="row">'+av(e.by)+'<div class="main"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(e.by ? mName(e.by) : 'Someone')+(ePts(e, c) ? ' · +'+ptsTxt(ePts(e, c)) : '')+'</div></div><button class="chk on" data-undo-done="'+esc(c.id)+'" data-i="'+i+'" aria-label="Not done after all">'+CHECK+'</button></div>').join('')+'</div>'; }).join(''); }
+   return '<div class="card"><h3>'+(d === t ? 'Today' : d === addDays(t,-1) ? 'Yesterday' : esc(dShort(d)))+' <span class="m">'+rows.length+' done</span></h3>'+rows.map(({c, e, i}) => '<div class="row">'+av(e.by)+'<div class="main"><div class="t">'+esc(c.title)+'</div><div class="m">'+esc(e.by ? mName(e.by) : 'Someone')+(ePts(e, c) ? ' · +'+ptsTxt(ePts(e, c)) : '')+(e.late ? ' (late, half points)' : '')+'</div></div><button class="chk on" data-undo-done="'+esc(c.id)+'" data-i="'+i+'" aria-label="Not done after all">'+CHECK+'</button></div>').join('')+'</div>'; }).join(''); }
  if (openToday.length) h += '<div class="card"><h3>Not done yet <span class="m">'+openToday.length+'</span></h3>'+sortChores(openToday).map(choreRow).join('')+'</div>';
  return h; }
 function vRewards(){ const pend = S.redeems.filter(r => !r.given).sort((a, b) => (a.at||'').localeCompare(b.at||'')), given = S.redeems.filter(r => r.given).sort((a, b) => (b.givenAt||b.at||'').localeCompare(a.givenAt||a.at||''));
  let h = '';
- if (S.members.length) h += '<div class="card"><h3>Points to spend</h3><div class="board">'+S.members.map(m => '<div>'+av(m.id)+'<div><div class="v">'+ptsLeft(m.id)+'</div><div class="m">'+esc(m.name)+'</div></div></div>').join('')+'</div><p class="note" style="margin-bottom:0">Every ticked chore adds its points. Redeeming a reward takes them off.</p></div>';
+ if (S.members.length) h += '<div class="card"><h3>Points to spend</h3><div class="board">'+S.members.map(m => { const b = ptsBook(m.id), ws = weekStatus(m.id); return '<div>'+av(m.id)+'<div><div class="v">'+b.bal+'</div><div class="m">'+esc(m.name)+'</div>'+(b.lastInt || b.lastBonus ? '<div class="m" style="color:var(--pandan)">'+[b.lastBonus ? '+'+b.lastBonus+' clean week' : '', b.lastInt ? '+'+b.lastInt+' interest' : ''].filter(Boolean).join(', ')+' this Monday</div>' : '')+(ws.late ? '' : ws.left ? '<div class="m" style="color:var(--muted)">'+ws.left+' to go for +'+WEEK_BONUS+'</div>' : '')+'</div></div>'; }).join('')+'</div><p class="note" style="margin-bottom:0">Each chore adds its points. Done late, it earns half. Finish all your chores on time Monday to Sunday for a +'+WEEK_BONUS+' bonus. Every Monday, unspent points grow by '+Math.round(INTEREST*100)+'% (1 point for every 20 saved), so saving up pays.</p></div>';
  if (pend.length) h += '<div class="card"><h3>Waiting to be given <span class="m">'+pend.length+'</span></h3>'+pend.map(r => '<div class="row">'+av(r.who)+'<div class="main"><div class="t">'+esc(r.title)+'</div><div class="m">'+esc(mName(r.who))+' · '+ptsTxt(r.cost)+' · asked '+esc(dShort(r.at))+'</div></div><button class="btn ghost" data-red-cancel="'+esc(r.id)+'">Cancel</button><button class="chk" data-red-given="'+esc(r.id)+'" aria-label="Mark given">'+CHECK+'</button></div>').join('')+'</div>';
  const rw = S.rewards.slice().sort((a, b) => (Number(a.cost)||0) - (Number(b.cost)||0));
  h += '<div class="card"><h3>Rewards <button class="link" data-act="reward">Add</button></h3>' + (rw.length ? rw.map(r => { const can = S.members.some(m => ptsLeft(m.id) >= (Number(r.cost)||0));
@@ -718,7 +733,7 @@ function vChoreList(){ const t = today(); const list = S.chores.filter(c => ui.w
  if (S.members.length) h += '<div class="card"><h3>Points this week <span class="m">since Monday</span></h3><div class="board">'+S.members.map(m => '<div>'+av(m.id)+'<div><div class="v">'+(pts[m.id]||0)+'</div><div class="m">'+esc(m.name)+'</div></div></div>').join('')+'</div></div>';
  if (!list.length) return h + '<div class="card">'+empty('No chores yet', 'Add jobs like washing dishes or taking out the rubbish, give them to someone, and choose how often they repeat.', 'Add a chore', 'chore')+'</div>';
  const sec = (title, a) => a.length ? '<div class="card"><h3>'+title+' <span class="m">'+a.length+'</span></h3>'+a.map(choreRow).join('')+'</div>' : '';
- return h + sec('Late', late) + sec('Today', now) + sec('Coming up', next) + (done.length ? '<details class="card"><summary>Finished one-off chores ('+done.length+')</summary>'+done.map(choreRow).join('')+'</details>' : ''); }
+ return h + sec('Late <span class="m">· half points now</span>', late) + sec('Today', now) + sec('Coming up', next) + (done.length ? '<details class="card"><summary>Finished one-off chores ('+done.length+')</summary>'+done.map(choreRow).join('')+'</details>' : ''); }
 
 function vMoney(){ const k = ui.month; let h = '<div class="seg">'+[['budget','Budget'],['bills','Commitments'],['savings','Savings'],['pockets','Pockets']].map(([v,l]) => '<button class="'+(ui.money===v?'on':'')+'" data-money="'+v+'">'+l+'</button>').join('')+'</div>';
  const sc = ui.scope || 'home'; const sp = spouse(); const spShared = sp && [...S.bills, ...S.goals, ...S.spend].some(x => inScope(x, sp.id));
