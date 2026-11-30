@@ -2,7 +2,7 @@ import { firebaseConfig, HOUSEHOLD, googleClientId, vapidKey } from './config.js
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket','rewards','redeems','upkeep'];
+const COLS = ['members','chores','goals','cats','spend','bills','groceries','tax','settings','events','meals','dishes','lists','notes','extras','pocket','rewards','redeems','upkeep','trash'];
 const S = {}; COLS.forEach(c => S[c] = []);
 const mem = {};
 let db = null, mode = 'loading', loaded = false;
@@ -87,6 +87,26 @@ const api = {
  del(c,id){ if (fs) return guard(FB.deleteDoc(isPriv(c,id) ? DP(c,id) : D(c,id))); delete mem[c][id]; lsSave(c); localEmit(c); return Promise.resolve(true); }
 };
 const strip = o => { const {id, ...r} = o; return JSON.parse(JSON.stringify(r)); };
+/* ---------- who changed what, the Bin, and locks ---------- */
+// Shared entries remember who added and last changed them. Deleted ones wait 30 days in the Bin.
+const TRACK = new Set(['chores','spend','bills','goals','events','lists','tax','upkeep','rewards','notes','pocket','extras','cats','members','dishes']);
+const QUIET = new Set(['newFor']);
+const raw = {add: api.add, set: api.set, upd: api.upd, del: api.del};
+const stampNow = () => new Date().toISOString();
+const histAdd = (x, a) => [...((x && x.hist) || []), {by: meId() || '', at: stampNow(), a}].slice(-12);
+api.add = (c, d) => TRACK.has(c) ? raw.add(c, {...d, edBy: meId() || '', edAt: stampNow(), hist: histAdd(null, 'added')}) : raw.add(c, d);
+api.set = (c, id, d) => { if (TRACK.has(c) && S.trash && S.trash.some(t => t.id === c + '__' + id)) raw.del('trash', c + '__' + id); return raw.set(c, id, d); };
+api.upd = (c, id, d, quiet) => { if (!TRACK.has(c) || quiet || Object.keys(d).every(k => QUIET.has(k))) return raw.upd(c, id, d); const x = (S[c] || []).find(y => y.id === id); return raw.upd(c, id, {...d, edBy: meId() || '', edAt: stampNow(), hist: histAdd(x, 'changed')}); };
+api.del = (c, id, quiet) => { const x = (S[c] || []).find(y => y.id === id); if (TRACK.has(c) && !quiet && x && !x.ex && !x.priv && !isPriv(c, id)) raw.set('trash', c + '__' + id, {col: c, oid: id, data: strip(x), by: meId() || '', at: stampNow()}); return raw.del(c, id); };
+const isLockedForMe = x => !!(x && x.lock && meId() && x.lock !== meId());
+function whoLine(x){ if (!x || !x.id) return ''; const h = x.hist || [], first = h.find(e => e.a === 'added');
+ const bits = []; if (first && first.by) bits.push('Added by ' + mName(first.by) + ' ' + ago(first.at)); if (x.edBy && x.edAt && (!first || x.edAt !== first.at)) bits.push('last changed by ' + mName(x.edBy) + ' ' + ago(x.edAt));
+ return bits.length || h.length ? '<details class="who"><summary>'+esc(bits.join(', ') || 'History')+'</summary>'+(h.length ? h.slice().reverse().map(e => '<div>'+esc(mName(e.by))+' '+esc(e.a)+' it, '+esc(ago(e.at))+'</div>').join('') : '')+'</details>' : ''; }
+const binTitle = t => { const d = t.data || {}; return d.title || d.name || d.note || d.merchant || d.text || 'Entry'; };
+const BINCOL = {chores:'Chore', spend:'Spending', bills:'Commitment', goals:'Savings goal', events:'Event', lists:'List', tax:'Tax receipt', upkeep:'House', rewards:'Reward', notes:'Note', pocket:'Pocket money', extras:'Extra chip-in', cats:'Category', members:'Family member', dishes:'Dish'};
+function binForm(){ const items = S.trash.slice().sort((a, b) => (b.at||'').localeCompare(a.at||''));
+ openSheet({title: 'Bin', body: '<p class="note" style="margin-top:0">Deleted entries stay here for 30 days. Restore puts them back exactly as they were.</p>' + (items.length ? items.map(t => '<div class="row"><div class="main"><div class="t">'+esc(binTitle(t))+'</div><div class="m">'+esc(BINCOL[t.col] || t.col)+' · deleted by '+esc(mName(t.by))+' '+esc(ago(t.at))+'</div></div><button type="button" class="btn ghost" data-restore="'+esc(t.id)+'">Restore</button></div>').join('') : '<div class="m" style="color:var(--muted)">The Bin is empty.</div>')}); }
+function purgeBin(){ const cut = new Date(Date.now() - 30*864e5).toISOString(); (S.trash || []).filter(t => (t.at||'') < cut).forEach(t => { raw.del('trash', t.id); const f = t.data && t.data.file; if (f) setTimeout(() => delFile(f), 100); }); }
 const settings = () => S.settings.find(s => s.id === 'home') || {};
 const member = id => S.members.find(m => m.id === id);
 function av(id, size){ const m = member(id); if (!m) return '<span class="av" style="background:var(--line);color:var(--muted)'+(size?';width:'+size+'px;height:'+size+'px':'')+'">?</span>'; return '<span class="av" title="'+esc(m.name)+'" style="background:'+esc(m.color||COLORS[0])+'">'+esc((m.name||'?').trim().charAt(0).toUpperCase())+'</span>'; }
@@ -144,7 +164,11 @@ function toast(msg, o){ if (typeof o === 'function') o = {undo: o}; o = o || {};
 
 /* ---------- bottom sheet ---------- */
 let sheetSubmit = null;
-function openSheet({title, body, submit, onSubmit, onDelete}){
+function openSheet({title, body, submit, onSubmit, onDelete, item, col}){
+ const locked = isLockedForMe(item), canLock = item && item.id && col && TRACK.has(col) && meId() && !item.priv && !locked;
+ if (locked) { body = '<div class="banner" style="margin-top:0">🔒 Locked by '+esc(mName(item.lock))+'. Only '+esc(mName(item.lock))+' can change or delete it.</div><fieldset disabled style="border:0;padding:0;margin:0;min-width:0">'+body+'</fieldset>'; submit = null; onSubmit = null; onDelete = null; }
+ if (item && item.id) body += whoLine(item);
+ if (canLock) { body += '<label class="cb lockcb"><input type="checkbox" name="lockme"'+(item.lock === meId() ? ' checked' : '')+'> 🔒 Lock it: only I can change or delete this</label>'; const inner = onSubmit; onSubmit = async f => { const r = inner ? await inner(f) : undefined; if (r === false) return false; const want = f.lockme && f.lockme.checked ? meId() : ''; if (want !== (item.lock || '')) setTimeout(() => api.upd(col, item.id, {lock: want}), 300); return r; }; }
  $('#sheetTitle').textContent = title; $('#sheetBody').innerHTML = body;
  $('#sheetFoot').innerHTML = (onDelete ? '<button type="button" class="btn danger" id="sheetDel">Delete</button>' : '') + (submit ? '<button class="btn" id="sheetOk">'+esc(submit)+'</button>' : '');
  sheetSubmit = onSubmit; $('#sheet').hidden = false;
@@ -160,7 +184,7 @@ const field = (label, html) => '<label>'+label+'</label>'+html;
 const inp = (name, val, attrs) => '<input name="'+name+'" value="'+esc(val ?? '')+'" '+(attrs||'')+'>';
 
 /* ---------- forms ---------- */
-function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; openSheet({title: c.id ? 'Edit chore' : 'New chore', submit: 'Save', body:
+function choreForm(c){ c = c || {freq:'weekly', due:today(), pts:1, who:''}; openSheet({item: c, col: 'chores', title: c.id ? 'Edit chore' : 'New chore', submit: 'Save', body:
  field('Chore', inp('title', c.title, 'required placeholder="e.g. Take out the rubbish" autocomplete="off"')) +
  '<div class="two"><div>'+field('Who', '<select name="who">'+memberOpts(c.who,'Anyone')+'</select>')+'</div><div>'+field('Repeats', '<select name="freq">'+Object.entries(FREQ).map(([k,v]) => opt(k,v,c.freq)).join('')+'</select>')+'</div></div>' +
  '<div class="two"><div>'+field('Next due', inp('due', c.due, 'type="date"'))+'</div><div>'+field('Points', inp('pts', c.pts, 'type="number" min="0" max="20" inputmode="numeric"'))+'</div></div>' +
@@ -186,7 +210,7 @@ function completeChore(c){
  toast(pick(['Terima kasih, ' + who + '! ' + c.title + ' is done.', 'Thank you, ' + who + '. One less thing today.', 'Nice work, ' + who + '! ' + left + ' more to go today.', 'Done and dusted. Thanks, ' + who + '!', 'Rajinnya, ' + who + '! ' + c.title + ' done.']), {undo, icon: 'heart'});
 }
 
-function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; if (!S.cats.length) { catsForm(); toast('Add a budget category first'); return; } openSheet({title: x.id ? 'Edit spending' : 'Add spending', submit:'Save', body:
+function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; if (!S.cats.length) { catsForm(); toast('Add a budget category first'); return; } openSheet({item: x, col: 'spend', title: x.id ? 'Edit spending' : 'Add spending', submit:'Save', body:
  '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required placeholder="0.00"'))+'</div><div>'+field('Date', inp('date', x.date, 'type="date"'))+'</div></div>' +
  field('Category', '<select name="cat">'+S.cats.map(c => opt(c.id, c.name, x.cat)).join('')+'</select>') +
  field('What for', inp('note', x.note, 'placeholder="e.g. Lotus\'s weekly shop" autocomplete="off"')) +
@@ -205,7 +229,7 @@ function catsForm(){ const rows = S.cats.map(c => '<div class="two" style="grid-
 }
 const TYPICAL = [['Groceries',1200],['Eating out',500],['Petrol & tolls',450],['Utilities top-ups',150],['Kids & school',400],['Health',200],['Personal & clothes',300],['Other',300]];
 
-function billForm(b, mk){ b = b || {kind:'Bill', day: 1}; const k = mk || (ui.tab === 'money' ? ui.month : ym(today())); const rf = (b.rcpt || {})[k]; openSheet({title: b.id ? 'Edit commitment' : 'New commitment', submit:'Save', body:
+function billForm(b, mk){ b = b || {kind:'Bill', day: 1}; const k = mk || (ui.tab === 'money' ? ui.month : ym(today())); const rf = (b.rcpt || {})[k]; openSheet({item: b, col: 'bills', title: b.id ? 'Edit commitment' : 'New commitment', submit:'Save', body:
  field('Name', inp('name', b.name, 'required placeholder="e.g. TNB electricity, car loan" autocomplete="off"')) +
  '<div class="two"><div>'+field('Monthly amount (RM)', inp('amt', b.amt, 'inputmode="decimal" placeholder="0.00"'))+'</div><div>'+field('Due day of month', inp('day', b.day, 'type="number" min="1" max="31" inputmode="numeric"'))+'</div></div>' +
  '<div class="two"><div>'+field('Type', '<select name="kind">'+KINDS.map(k => opt(k,k,b.kind)).join('')+'</select>')+'</div><div>'+field('Last payment (optional)', inp('ends', b.ends, 'type="month"'))+'</div></div>' +
@@ -216,7 +240,7 @@ function billForm(b, mk){ b = b || {kind:'Bill', day: 1}; const k = mk || (ui.ta
   if (nf !== undefined) { const r = {...(b.rcpt || {})}; if (nf) r[k] = nf; else delete r[k]; d.rcpt = r; if (nf && !(b.paid || {})[k]) d.paid = {...(b.paid || {}), [k]: today()}; }
   saveItem('bills', b, b.id ? d : {paid:{}, ...d}); if (nf) toast('Receipt saved' + (!(b.paid || {})[k] ? ' and marked paid for ' + mLabel(k) : '')); } }); wireScope(); const getAtt = wireAttach(rf); }
 
-function goalForm(g){ g = g || {saved:0}; openSheet({title: g.id ? 'Edit goal' : 'New savings goal', submit:'Save', body:
+function goalForm(g){ g = g || {saved:0}; openSheet({item: g, col: 'goals', title: g.id ? 'Edit goal' : 'New savings goal', submit:'Save', body:
  field('Saving for', inp('name', g.name, 'required placeholder="e.g. Emergency fund, Raya, Umrah" autocomplete="off"')) +
  '<div class="two"><div>'+field('Target (RM)', inp('target', g.target, 'inputmode="decimal"'))+'</div><div>'+field('Saved so far (RM)', inp('saved', g.saved, 'inputmode="decimal"'))+'</div></div>' +
  field('Reach it by (optional)', inp('by', g.by, 'type="month"')) + field('Kept where (optional)', inp('where', g.where, 'placeholder="e.g. ASB, Tabung Haji, FD"')) + scopeFields(g),
@@ -255,7 +279,7 @@ async function getFileUrl(f){ if (!f || !f.id) return ''; if (fileUrls.has(f.id)
  if (!blob && fs) { const parts = []; for (let i = 0; i < (f.n||0); i++) { const s = await FB.getDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i)); if (!s.exists()) throw {code:'missing'}; parts.push(s.data().d); }
   const bin = atob(parts.join('')); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); blob = new Blob([u8], {type: f.type}); }
  if (!blob) return ''; const u = URL.createObjectURL(blob); fileUrls.set(f.id, u); return u; }
-function delFile(f){ if (!f || !f.id) return; if (!fs) { demoFiles.delete(f.id); return; } for (let i = 0; i < (f.n||0); i++) guard(FB.deleteDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i))); }
+function delFile(f){ if (!f || !f.id) return; if ((S.trash || []).some(t => t.data && t.data.file && t.data.file.id === f.id)) return; if (!fs) { demoFiles.delete(f.id); return; } for (let i = 0; i < (f.n||0); i++) guard(FB.deleteDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i))); }
 function fileName(r){ return ((r.date || '') + ' ' + (r.merchant || (RMAP[r.cat] || RMAP.other)[1]) + ' RM' + r.amt).replace(/[\\/:*?"<>|]/g, '-').slice(0, 120) + (String(r.file.type) === 'application/pdf' ? '.pdf' : '.jpg'); }
 // Share sheet on phones (pick Google Drive, WhatsApp, Files...), download elsewhere.
 async function shareFile(r){ try { const u = await getFileUrl(r.file); const blob = await (await fetch(u)).blob(); const file = new File([blob], fileName(r), {type: r.file.type});
@@ -332,7 +356,7 @@ async function copyPending(interactive){ if (!driveReady() || driveBusy || !navi
 addEventListener('online', () => copyPending(false));
 
 function receiptForm(r){ r = r || {date: today(), cat: 'lifestyle'};
- openSheet({title: r.id ? 'Tax receipt' : 'Add tax receipt', submit: r.id ? 'Save' : 'Save receipt', body:
+ openSheet({item: r, col: 'tax', title: r.id ? 'Tax receipt' : 'Add tax receipt', submit: r.id ? 'Save' : 'Save receipt', body:
  (r.file ? '<div style="margin:4px 0 8px">'+(String(r.file.type).startsWith('image/') ? '<a id="rOpen" href="#" ><img id="rImg" src="'+esc(r.file.thumb||'')+'" alt="Receipt" style="max-height:260px;min-width:80px;border-radius:12px;background:var(--card)"></a>' : '<button type="button" class="btn ghost" id="rOpenPdf">Open '+esc(r.file.name || 'PDF')+'</button>')+'</div><p style="margin:0 0 6px"><button type="button" class="link" id="rShare">Save or share this receipt (Google Drive, WhatsApp...)</button></p>' : '') +
  (r.drive && safeUrl(r.drive.url) ? '<p style="margin:0 0 6px"><a class="link" href="'+esc(safeUrl(r.drive.url))+'" target="_blank" rel="noopener">Open the copy in Google Drive</a></p>' : '') +
  field(r.file ? 'Replace photo or PDF' : 'Photo or PDF of the receipt', '<input type="file" name="file" accept="image/*,application/pdf">') +
@@ -381,7 +405,7 @@ function settingsForm(){ const s = settings();
  field('Add someone', '<div class="two" style="grid-template-columns:minmax(0,1fr) minmax(0,7em) auto">'+inp('newm','','placeholder="Name" autocomplete="off"')+'<select name="newr" aria-label="Role">'+ROLES.map(r => opt(r, r, S.members.length ? 'Child' : '')).join('')+'</select><button type="button" class="btn" id="addm">Add</button></div>') +
  '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
  '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
- '<label>Start fresh</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deletes every chore, bill, spending, saving, receipt, event, meal, list and grocery item for both of you. Keeps family members who have an email, the household name, and your Drive folder.</div></div><button type="button" class="btn ghost" id="wipeAll" style="color:var(--chili)">Delete everything</button></div>' +
+ '<label>Bin</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deleted entries wait here for 30 days so you can bring them back. '+(S.trash.length ? S.trash.length + ' in the Bin now.' : 'Empty now.')+'</div></div><button type="button" class="btn ghost" data-act="bin">Open Bin</button></div>' + '<label>Start fresh</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deletes every chore, bill, spending, saving, receipt, event, meal, list and grocery item for both of you. Keeps family members who have an email, the household name, and your Drive folder.</div></div><button type="button" class="btn ghost" id="wipeAll" style="color:var(--chili)">Delete everything</button></div>' +
  (driveAvail() ? '<label>Google Drive copy of receipts</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone. New receipts copy there by themselves.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared receipts folder. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' : '') +
  '<p class="note">'+(user ? 'Signed in as '+esc(user.email)+'. Everything syncs between your phones and works offline. <button type="button" class="link" data-act="signout">Sign out</button>' : 'Demo mode: changes stay in this browser only.')+'</p>' +
  ('Notification' in window ? '<label>Phone notifications</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(Notification.permission === 'granted' ? 'On for this phone' : 'Off')+'</div><div class="m">Get a nudge when someone assigns you a chore.</div></div>'+(Notification.permission === 'granted' ? '' : '<button type="button" class="btn ghost" data-act="notify">Turn on</button>')+'</div>' : '') +
@@ -397,11 +421,11 @@ function settingsForm(){ const s = settings();
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
  if (f.zon) { f.zon.onchange = () => { $('#zbox').hidden = !f.zon.checked; }; f.zst.onchange = () => { const n = NISAB.find(x => x[0] === f.zst.value); f.znis.value = n && n[1] ? n[1] : ''; }; }
  $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
- $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { if (c === 'members' && x.email) { api.upd('members', x.id, {ex: false, chip: 0}); return; } n++; delFile(x.file); api.del(c, x.id); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
+ $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { if (c === 'members' && x.email) { api.upd('members', x.id, {ex: false, chip: 0}); return; } n++; delFile(x.file); api.del(c, x.id, true); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
  $('#wipeAll').onclick = e => { const b = e.currentTarget; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Tap again to delete all'; return; } closeSheet(); wipeAll(); };
 }
 async function wipeAll(){ const t = toast('Deleting everything…', {icon:'busy', ms: 0}); let n = 0;
- for (const c of COLS) for (const x of [...S[c]]) { if (c === 'settings') continue; if (c === 'members' && x.email) { if (x.chip || x.ex) api.upd('members', x.id, {chip: 0, ex: false}); continue; } n++; api.del(c, x.id); }
+ for (const c of COLS) for (const x of [...S[c]]) { if (c === 'settings') continue; if (c === 'members' && x.email) { if (x.chip || x.ex) api.upd('members', x.id, {chip: 0, ex: false}); continue; } n++; api.del(c, x.id, true); }
  if (fs) { try { for (const col of [P('files'), PC('files')]) { const s = await FB.getDocs(col); s.docs.forEach(d => guard(FB.deleteDoc(d.ref))); } } catch(e) {} } else demoFiles.clear();
  t.update ? t.update('Deleted ' + n + ' entries. Fresh start!', {icon:'ok', ms: 3500}) : toast('Deleted ' + n + ' entries. Fresh start!');
  location.hash = '#home'; render();
@@ -419,10 +443,10 @@ const missedNow = c => c.strict && choreOpen(c) && !!c.due && (c.due < today() |
 // After their day, on-time-only chores log a miss and move to the next day they are due.
 function rollMissed(){ const t = today(); S.chores.filter(c => c.strict && choreOpen(c) && c.due && c.due < t).forEach(c => {
  const done = [...(c.done||[])]; let d = c.due, n = 0; const who = c.who || '';
- if (c.freq === 'once') { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); api.upd('chores', c.id, {done: done.slice(-1000), doneAt: d, missed: true}); return; }
+ if (c.freq === 'once') { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); api.upd('chores', c.id, {done: done.slice(-1000), doneAt: d, missed: true}, true); return; }
  const step = x => c.freq === 'daily' ? addDays(x,1) : c.freq === 'weekly' ? addDays(x,7) : c.freq === 'biweekly' ? addDays(x,14) : (() => { const k = addMonths(ym(x),1); return k + '-' + String(Math.min(pd(c.due).getDate(), daysIn(k))).padStart(2,'0'); })();
  while (d < t && n < 400) { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); d = step(d); n++; }
- api.upd('chores', c.id, {done: done.slice(-1000), due: d}); }); }
+ api.upd('chores', c.id, {done: done.slice(-1000), due: d}, true); }); }
 const sortChores = a => a.slice().sort((x,y) => (x.due||'').localeCompare(y.due||''));
 function choreRow(c){ const miss = missedNow(c); const [l, cls] = c.freq === 'once' && c.doneAt ? [c.missed ? 'Missed' : 'Done '+dShort(c.doneAt), c.missed ? 'late' : 'ok'] : miss ? ['Missed', 'late'] : dueLabel(c.due || today());
  return '<div class="row'+(c.newFor && c.newFor === meId() ? ' fresh' : '')+'">'+(c.file && c.file.thumb ? '<div class="thumb sm"><img src="'+esc(c.file.thumb)+'" alt=""></div>' : av(c.who))+'<div class="main" data-edit-chore="'+esc(c.id)+'"><div class="t">'+esc(c.title)+'</div>'+(c.note ? '<div class="m" style="color:var(--muted)">'+esc(c.note.split('\n')[0].slice(0, 80))+'</div>' : '')+'<div class="m">'+(c.by && c.by !== c.who && member(c.by) ? esc(mName(c.by))+' → '+esc(mName(c.who)) : esc(mName(c.who)))+' · '+esc(FREQ[c.freq]||'')+(c.rotate?', taking turns':'')+(c.strict ? ', on time only'+(c.byTime ? ' by '+esc(fmtTime(c.byTime)) : '') : '')+(c.pts ? ' · '+esc(c.pts)+' pt'+(c.pts==1?'':'s') : '')+'</div></div><span class="tag '+cls+'">'+esc(l)+'</span>'+(miss ? '' : choreOpen(c) ? '<button class="chk" data-done="'+esc(c.id)+'" aria-label="Mark done">'+CHECK+'</button>' : '<button class="chk on" data-undone="'+esc(c.id)+'" aria-label="Mark not done">'+CHECK+'</button>')+'</div>'; }
@@ -598,7 +622,7 @@ function vPockets(){ const ms = S.members; if (!ms.length) return '<div class="c
  return h + '<p class="note">Money given from the household pot comes off the pot that month. Money given from you comes off your own money in Me. Loan repayments come back the same way.</p>'; }
 function giveForm(to, x){ x = x || {kind: 'snack', from: meId() || 'home', to: to || '', date: today()};
  const srcs = [['home', 'Household pot'], ...S.members.filter(m => ADULT(m)).map(m => [m.id, m.id === meId() ? 'Me ('+m.name+')' : m.name])];
- openSheet({title: x.id ? 'Edit' : 'Give money', submit: 'Save', body:
+ openSheet({item: x, col: 'pocket', title: x.id ? 'Edit' : 'Give money', submit: 'Save', body:
   field('To', '<select name="to">'+S.members.map(m => opt(m.id, m.name, x.to)).join('')+'</select>') +
   '<div class="two"><div>'+field('From', '<select name="from">'+srcs.map(([v,l]) => opt(v, l, x.from)).join('')+'</select>')+'</div><div>'+field('Type', '<select name="kind">'+['snack','living','gift','loan'].map(k => opt(k, PK[k], x.kind)).join('')+'</select>')+'</div></div>' +
   '<div class="two"><div>'+field('Amount (RM)', inp('amt', x.amt, 'inputmode="decimal" required'))+'</div><div>'+field('Date', '<input type="date" name="date" value="'+esc(x.date)+'">')+'</div></div>' +
@@ -626,7 +650,7 @@ function addMeForm(){ const n = (user && user.displayName || '').split(' ')[0];
 
 function extraForm(e){ const k = (e && e.k) || ui.month || ym(today()); e = e || {who: meId() || '', k};
  const adults = S.members.filter(m => m.role !== 'Child');
- openSheet({title: e.id ? 'Extra chip-in' : 'Add extra chip-in', submit:'Save', body:
+ openSheet({item: e, col: 'extras', title: e.id ? 'Extra chip-in' : 'Add extra chip-in', submit:'Save', body:
   field('Amount (RM)', inp('amt', e.amt, 'inputmode="decimal" placeholder="e.g. 500" required')) +
   '<div class="two"><div>'+field('From', '<select name="who">'+adults.map(m => opt(m.id, m.name, e.who)).join('')+'</select>')+'</div><div>'+field('For month', '<input type="month" name="k" value="'+esc(e.k)+'">')+'</div></div>' +
   field('Note (optional)', inp('note', e.note, 'placeholder="e.g. Bonus, side job, duit raya"')) +
@@ -709,7 +733,7 @@ const hkOpen = x => x.kind === 'service' ? true : !x.doneAt;
 const svcDue = x => x.next || today();
 const addMonthsDate = (d, n) => { const k = addMonths(ym(d), n); return k + '-' + String(Math.min(pd(d).getDate(), daysIn(k))).padStart(2,'0'); };
 function houseForm(x){ x = x || {kind: ui.house || 'repair', urg: 'med', every: 6, next: addMonthsDate(today(), 6)};
- openSheet({title: x.id ? 'Edit ' + HK[x.kind].toLowerCase() : 'Add to House', submit: 'Save', body:
+ openSheet({item: x, col: 'upkeep', title: x.id ? 'Edit ' + HK[x.kind].toLowerCase() : 'Add to House', submit: 'Save', body:
   field('Type', '<select name="kind">'+Object.entries(HK).map(([k,v]) => opt(k, v, x.kind)).join('')+'</select>') +
   field('What', inp('title', x.title, 'required autocomplete="off" placeholder="e.g. Aircond service, leaking sink, new sofa"')) +
   '<div class="two"><div>'+field('Where in the house', inp('area', x.area, 'placeholder="e.g. Kitchen, master bedroom"'))+'</div><div>'+field('Budget (RM)', inp('budget', x.budget, 'inputmode="decimal" placeholder="e.g. 250"'))+'</div></div>' +
@@ -800,7 +824,7 @@ function vRewards(){ const pend = S.redeems.filter(r => !r.given).sort((a, b) =>
  if (given.length) h += '<details class="card"><summary>Given ('+given.length+')</summary>'+given.slice(0, 40).map(r => '<div class="row">'+av(r.who)+'<div class="main"><div class="t">'+esc(r.title)+'</div><div class="m">'+esc(mName(r.who))+' · '+ptsTxt(r.cost)+' · given '+esc(dShort(r.givenAt||r.at))+'</div></div><button class="chk on" data-red-ungive="'+esc(r.id)+'" aria-label="Not given yet">'+CHECK+'</button></div>').join('')+'</details>';
  return h; }
 function rewardForm(r){ r = r || {cost: 10};
- openSheet({title: r.id ? 'Edit reward' : 'New reward', submit: 'Save', body:
+ openSheet({item: r, col: 'rewards', title: r.id ? 'Edit reward' : 'New reward', submit: 'Save', body:
   field('Reward', inp('title', r.title, 'placeholder="e.g. 30 min extra screen time" required')) +
   '<div class="two"><div>'+field('Costs (points)', inp('cost', r.cost, 'type="number" min="1" max="10000" inputmode="numeric"'))+'</div><div>'+field('Note', inp('note', r.note, 'placeholder="optional"'))+'</div></div>',
   onDelete: r.id ? () => { const prev = strip(r); api.del('rewards', r.id); toast('Reward deleted', () => api.set('rewards', r.id, prev)); } : null,
@@ -908,7 +932,7 @@ function agendaRow(x, byTime){ const when = '<div class="when">'+esc(byTime ? (x
  if (x.kind === 'an') return '<div class="row">'+when+'<div class="main"><div class="t">💞 '+esc(x.ms.map(m => m.name).join(' & '))+'\'s anniversary</div><div class="m">'+ordinal(x.n)+' anniversary'+(x.d === today() ? '. Happy anniversary!' : '')+'</div></div></div>';
  if (x.kind === 'bill') { const paid = x.b.paid && x.b.paid[ym(x.d)]; return '<div class="row">'+when+'<div class="main" data-edit-bill="'+esc(x.b.id)+'"><div class="t">Pay '+esc(x.b.name)+'</div><div class="m">'+rm2(x.b.amt)+(x.b.who ? ' · '+esc(mName(x.b.who)) : '')+'</div></div><span class="tag '+(paid?'ok':'soon')+'">'+(paid?'Paid':'Bill')+'</span></div>'; }
  const e = x.e; return '<div class="row">'+when+'<div class="main" data-edit-ev="'+esc(e.id)+'"><div class="t">'+esc(e.title)+'</div><div class="m">'+(byTime ? '' : esc(fmtTime(e.time))+' · ')+esc(e.who ? mName(e.who) : 'Whole family')+(e.place ? ' · '+esc(e.place) : '')+(e.repeat && e.repeat !== 'none' ? ' · '+esc(REP[e.repeat]) : '')+'</div></div>'+(e.who ? av(e.who) : '')+'</div>'; }
-function eventForm(e){ e = e || {date: ui.day || today(), repeat:'none', who:''}; openSheet({title: e.id ? 'Edit event' : 'New event', submit:'Save', body:
+function eventForm(e){ e = e || {date: ui.day || today(), repeat:'none', who:''}; openSheet({item: e, col: 'events', title: e.id ? 'Edit event' : 'New event', submit:'Save', body:
  field('What', inp('title', e.title, 'required placeholder="e.g. Sara\'s sports day, dentist" autocomplete="off"')) +
  '<div class="two"><div>'+field('Date', inp('date', e.date, 'type="date"'))+'</div><div>'+field('Time (optional)', inp('time', e.time, 'type="time"'))+'</div></div>' +
  '<div class="two"><div>'+field('For', '<select name="who">'+memberOpts(e.who,'Whole family')+'</select>')+'</div><div>'+field('Repeats', '<select name="repeat">'+Object.entries(REP).map(([k,v]) => opt(k,v,e.repeat)).join('')+'</select>')+'</div></div>' +
@@ -981,7 +1005,7 @@ function vLists(){ const ls = S.lists.slice().sort((a,b) => (b.pin?1:0)-(a.pin?1
  let h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn" data-act="newlist">New list or note</button></div>';
  return h + (ls.length ? ls.map(listCard).join('') : '<div class="card">'+empty('Nothing to remember yet', 'Make a checklist for packing, Raya or the new school term, or jot a note like the plumber\'s number or the Wi-Fi password.', 'New list or note', 'newlist')+'</div>'); }
 function listForm(l){ const isNew = !l; l = l || {kind:'check', items:[]};
- openSheet({title: isNew ? 'New list or note' : 'Edit ' + (l.kind === 'note' ? 'note' : 'list'), submit:'Save', body:
+ openSheet({item: l, col: 'lists', title: isNew ? 'New list or note' : 'Edit ' + (l.kind === 'note' ? 'note' : 'list'), submit:'Save', body:
  (isNew ? '<label>Start from</label><div>'+LIST_TPL.map((t,i) => '<button type="button" class="dish'+(i===0?' on':'')+'" data-tpl="'+i+'">'+esc(t[0])+'</button>').join('')+'</div><input type="hidden" name="tpl" value="0">' : '') +
  field('Title', inp('title', l.title, 'placeholder="e.g. Balik kampung packing" autocomplete="off"')) +
  '<div id="noteWrap"'+(l.kind === 'note' ? '' : ' hidden')+'>'+field('Note', '<textarea name="note" rows="5" placeholder="e.g. Plumber Ah Seng 012-345 6789">'+esc(l.note)+'</textarea>')+'</div>' +
@@ -999,7 +1023,7 @@ function vPlan(){ return segBar([['calendar','Calendar'],['meals','Meals'],['lis
 
 /* ---------- render ---------- */
 const TITLES = {plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type'], house:['House','Repairs, servicing and future plans']};
-function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); } finally { render.rolling = false; } }
+function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); purgeBin(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
  let top = '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear themeb" data-act="theme" aria-label="Theme: '+themeName()+'. Tap to change" title="'+themeName()+'">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="settings">Household</button></div></div>';
@@ -1029,7 +1053,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-house],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -1057,6 +1081,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.cm) { ui.calMonth = addMonths(ui.calMonth, +d.cm); return render(); }
  if (d.wk) { ui.week += +d.wk; return render(); }
  if (d.balance) return balanceForm(d.balance);
+ if (d.restore) { const tr = S.trash.find(x => x.id === d.restore); if (!tr) return; raw.set(tr.col, tr.oid, tr.data); raw.del('trash', tr.id); toast('Restored: ' + binTitle(tr), {icon: 'ok'}); return setTimeout(binForm, 150); }
  if (d.carry) { const pk = d.pk, v = d.v, nm = mLabel(addMonths(pk, 1)).split(' ')[0];
   if (d.carry === 'fix') return carryFixForm(v, pk);
   if (d.carry === 'yes') { const a = leftNow(pk, v); const undo = setCarry(v, pk, {t: 'yes', amt: a}); return toast(rm2(a) + ' carried into ' + nm + '. Terima kasih for checking!', {icon: 'ok', undo}); }

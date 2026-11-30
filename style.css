@@ -291,3 +291,8 @@ nav.tabs .morebtn.on svg,nav.tabs .morebtn[aria-expanded=true] svg{background:co
 .ask span{color:var(--muted);font-size:14px}
 .ask .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .ask .acts .btn{padding:9px 14px;font-size:14px}
+details.who{margin-top:14px;font-size:13px;color:var(--muted)}
+details.who summary{cursor:pointer}
+details.who div{padding:3px 0 0 14px}
+label.lockcb{margin-top:10px}
+fieldset[disabled] input,fieldset[disabled] select,fieldset[disabled] textarea{opacity:.75}
