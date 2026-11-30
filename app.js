@@ -383,11 +383,11 @@ function settingsForm(){ const s = settings();
  $('#addm').onclick = () => { addMember(f); setTimeout(settingsForm, 60); };
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
  $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
- $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { n++; delFile(x.file); api.del(c, x.id); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
+ $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { if (c === 'members' && x.email) { api.upd('members', x.id, {ex: false, chip: 0}); return; } n++; delFile(x.file); api.del(c, x.id); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
  $('#wipeAll').onclick = e => { const b = e.currentTarget; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Tap again to delete all'; return; } closeSheet(); wipeAll(); };
 }
 async function wipeAll(){ const t = toast('Deleting everything…', {icon:'busy', ms: 0}); let n = 0;
- for (const c of COLS) for (const x of [...S[c]]) { if (c === 'settings') continue; if (c === 'members' && x.email) continue; n++; api.del(c, x.id); }
+ for (const c of COLS) for (const x of [...S[c]]) { if (c === 'settings') continue; if (c === 'members' && x.email) { if (x.chip || x.ex) api.upd('members', x.id, {chip: 0, ex: false}); continue; } n++; api.del(c, x.id); }
  if (fs) { try { for (const col of [P('files'), PC('files')]) { const s = await FB.getDocs(col); s.docs.forEach(d => guard(FB.deleteDoc(d.ref))); } } catch(e) {} } else demoFiles.clear();
  t.update ? t.update('Deleted ' + n + ' entries. Fresh start!', {icon:'ok', ms: 3500}) : toast('Deleted ' + n + ' entries. Fresh start!');
  location.hash = '#home'; render();
@@ -698,7 +698,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.themeset) { setTheme(d.themeset); document.querySelectorAll('[data-themeset]').forEach(b => b.classList.toggle('on', b.dataset.themeset === d.themeset)); return; }
  if (d.view) { ui.view = d.view; return render(); }
  if (d.scope) { ui.scope = d.scope; return render(); }
- if (d.iam) { api.upd('members', d.iam, {email: user.email.toLowerCase()}); return toast('Hi ' + mName(d.iam) + '! The app will remember you.', {icon:'heart'}); }
+ if (d.iam) { api.upd('members', d.iam, {email: user.email.toLowerCase(), ex: false}); return toast('Hi ' + mName(d.iam) + '! The app will remember you.', {icon:'heart'}); }
  if (d.money) { ui.money = d.money; if (t.tagName !== 'A') render(); return; }
  if (d.editList) return listForm(byId('lists', d.editList));
  if (d.litem) { const [lid, li] = d.litem.split('|'); return toggleItem(lid, +li); }
