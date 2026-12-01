@@ -1,5 +1,5 @@
 // Offline support: the app files are cached on the phone. Household data syncs through Firestore's own offline cache.
-const V = 'rumah-v53';
+const V = 'rumah-v54';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.svg', './icons/favicon-32.png', './favicon.ico'];
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const CDN = [FB + 'firebase-app.js', FB + 'firebase-auth.js', FB + 'firebase-firestore.js'];
@@ -40,6 +40,7 @@ self.addEventListener('push', e => {
   const title = d.title || n.title || 'Rumah'; const body = d.body || n.body || '';
   e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => {
     if (cs.some(c => c.visibilityState === 'visible')) return;
+    try { if (self.navigator.setAppBadge) self.navigator.setAppBadge().catch(() => {}); } catch (_) {}
     return self.registration.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: d.tag || 'rumah', data: {url: d.url || './#chores'}});
   }));
 });

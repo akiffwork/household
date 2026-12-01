@@ -1117,6 +1117,13 @@ function vPlan(){ return segBar([['calendar','Calendar'],['meals','Meals'],['lis
 
 /* ---------- render ---------- */
 const TITLES = {wishes:['Wishes','Wish list and requests'], home:['Today','Everything for the family, at a glance'], plan:['Plan','Family calendar and meals menu'],chores:['Chores','Who does what, and when'], money:['Money','Budget, commitments and savings'], groceries:['Groceries','What to buy, what is at home'], tax:['Tax folder','Receipts filed by LHDN relief type'], house:['House','Repairs, servicing and future plans']};
+// Number on the app icon: my chores due today, finished chores waiting for my OK, and commitments due or late that I or the pot pay.
+function badgeCount(){ const t = today(), id = meId(); if (!id) return 0; const k = ym(t);
+ const ch = S.chores.filter(c => choreOpen(c) && (c.due||t) <= t && c.who === id).length;
+ if (kidMode()) return ch;
+ const bl = activeBills(k).filter(b => !(b.paid && b.paid[k]) && diff(billDue(b, k)) <= 0 && (fromPot(b) || fromMe(b))).length;
+ return ch + toCheck().length + bl; }
+function setBadge(){ try { const n = badgeCount(); if (n === setBadge.last) return; setBadge.last = n; if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch(e) {} }
 function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); purgeBin(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
@@ -1139,6 +1146,7 @@ function render(){ if (!render.rolling) { render.rolling = true; try { rollMisse
  if (fresh.length && (mode === 'db' || mode === 'local')) announce(fresh);
  if (mode === 'db' || mode === 'local') { announceNafkah(); announceNotes(); noteSeen(); const hn = document.querySelector('nav.tabs a[data-t=home]'); if (hn) hn.classList.toggle('dot', ui.tab !== 'home' && S.notes.some(noteFresh)); }
  if (mode === 'db' && loaded && !pushDone) registerPush();
+ if (mode === 'db' ? loaded : mode === 'local') setBadge();
  if (keep) { const el = document.getElementById(keep.id); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch(e) {} } }
  const ga = $('#gAdd'); if (ga) ga.onsubmit = e => { e.preventDefault(); const n = $('#gName').value.trim(); if (!n) return; ui.aisle = $('#gAisle').value; const ex = S.groceries.find(g => g.name.toLowerCase() === n.toLowerCase()); if (ex) api.upd('groceries', ex.id, {st:'need'}); else api.add('groceries', {name: n, aisle: ui.aisle, st:'need', qty:'', ex:false}); $('#gName').value = ''; $('#gName').focus(); };
 }
