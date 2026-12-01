@@ -309,3 +309,4 @@ body.kid .chips:has([data-who]){display:none}
 .card h3>:last-child:not(:first-child){margin-left:auto}
 .card h3 .m:not(:last-child){font-size:13px;font-weight:600;color:var(--muted)}
 .card h3>span .m{font-size:13px;font-weight:600;color:var(--muted)}
+.subhead{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:12px 0 2px}
