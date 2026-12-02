@@ -25,7 +25,7 @@ public class PayListener extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             String pkg = sbn.getPackageName();
-            if (pkg.equals(getPackageName()) || SKIP.contains(pkg) || sbn.isOngoing()) return;
+            if (pkg.equals(getPackageName()) || pkg.startsWith("org.chromium.webapk") || pkg.startsWith("com.android.chrome") || SKIP.contains(pkg) || sbn.isOngoing()) return;
             if (!Pay.linked(this)) return;
             Notification n = sbn.getNotification();
             if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
@@ -35,6 +35,8 @@ public class PayListener extends NotificationListenerService {
             CharSequence text = big != null ? big : x.getCharSequence(Notification.EXTRA_TEXT);
             String all = ((title == null ? "" : title + " ") + (text == null ? "" : text)).replaceAll("\\s+", " ").trim();
             if (all.isEmpty() || !Pay.RM.matcher(all).find() || !Pay.PAID.matcher(all).find()) return;
+            // Rumah's own "Log RM x at y? Tap to add it to Rumah" alert (shown by Chrome or the old installed web app).
+            if (all.contains("to Rumah") || all.startsWith("Log RM")) return;
             if (seen(pkg + "|" + all)) return;
             final String q = "t=" + Pay.enc(all.length() > 400 ? all.substring(0, 400) : all) + "&app=" + Pay.enc(pkg);
             new Thread(() -> Pay.send(getApplicationContext(), q)).start();

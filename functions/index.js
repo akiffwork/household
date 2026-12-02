@@ -99,6 +99,8 @@ exports.payIn = functions
     // Remember the last call so the app can show what arrived and what happened to it.
     const note = (r) => ks.ref.update({ last: { at: new Date().toISOString(), res: r, t: t.slice(0, 160), amt: String(q.amt || '').slice(0, 20) } }).catch(() => {});
     // With "any app" selected on the phone, promos also mention RM, so a notification must read like a payment.
+    // Our own "Log RM x at y?" alert must never be logged again (the phone app reads all notifications).
+    if (t && /Tap to add it to Rumah|^\s*(?:Rumah\s+)?Log RM\s?[\d.,]+ at /i.test(t)) { await note('ignored: Rumah alert'); return res.status(200).send('ignored: Rumah alert'); }
     if (t && !PAID.test(t)) { const r = GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment'; await note(r); return res.status(200).send(r); }
     const p = parsePay(t);
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
