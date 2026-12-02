@@ -314,3 +314,13 @@ body.kid .chips:has([data-who]){display:none}
 /* selected day: the number stays readable, and dots get a light ring so they show on the filled square */
 .cal button.sel,.cal button.today.sel{color:var(--onP);box-shadow:none}
 .cal button.sel .dots i{box-shadow:0 0 0 2px var(--onP)}
+/* family pictures */
+.avp{background:none;overflow:hidden}
+.avp svg{width:100%;height:100%;display:block}
+.avt{background:none;border:0;padding:0;cursor:pointer;border-radius:50%}
+.avt .av{width:40px;height:40px;font-size:16px}
+.avgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:6px 0 10px}
+.avgrid[hidden]{display:none}
+.avgrid button{background:none;border:0;padding:3px;border-radius:50%;cursor:pointer;aspect-ratio:1;display:grid;place-items:center}
+.avgrid button .av{width:100%;height:100%;font-size:20px}
+.avgrid button.on{box-shadow:0 0 0 3px var(--pandan)}
