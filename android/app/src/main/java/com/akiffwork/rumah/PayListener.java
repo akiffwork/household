@@ -39,6 +39,7 @@ public class PayListener extends NotificationListenerService {
             if (all.contains("to Rumah") || all.startsWith("Log RM")) return;
             // Social posts and shares ("sent you a post", "shared a reel") are not payments.
             if (Pay.SOCIAL.matcher(all).find()) return;
+            if (Pay.PROMO.matcher(all).find()) return;
             String label = pkg;
             try { label = String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); } catch (Exception ignored) { }
             Pay.seen(this, pkg, label);

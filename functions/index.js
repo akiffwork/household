@@ -76,6 +76,7 @@ exports.noteAdded = functions
 // The key maps to one person in households/<h>/paykeys/<key>; the payment lands in that person's
 // private inbox (people/<email>/inbox) and their phones get a "log it?" push.
 const PAID = /\b(?:paid|payment|sent|spent|purchase|debited|deducted|charged|transaction|successful(?:ly)? paid|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
+const PROMO = /\b(?:deals?|vouchers?|promos?|promotions?|coupons?|discounts?|offers?|flash sale|claim|redeem|grab (?:it|yours|now)|use it|shop now|limited time|free (?:gift|shipping|delivery))\b|\d+\s?% off/i;
 const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
 function parsePay(t) {
   const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
@@ -103,6 +104,8 @@ exports.payIn = functions
     if (t && /Tap to add it to Rumah|^\s*(?:Rumah\s+)?Log RM\s?[\d.,]+ at /i.test(t)) { await note('ignored: Rumah alert'); return res.status(200).send('ignored: Rumah alert'); }
     // Social apps: "sent you a post", "shared a reel" mention RM prices but are not payments.
     if (t && /\b(?:sent you|sent a|shared|a post|a reel|replied|mentioned|commented)\b/i.test(t)) { await note('ignored: not a payment'); return res.status(200).send('ignored: not a payment'); }
+    // Shop and wallet promos: "RM1 Deals For You! ... Pay with DuitNow QR" mention RM and pay words but are ads.
+    if (t && PROMO.test(t)) { await note('ignored: promo'); return res.status(200).send('ignored: promo'); }
     if (t && !PAID.test(t)) { const r = GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment'; await note(r); return res.status(200).send(r); }
     const p = parsePay(t);
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;

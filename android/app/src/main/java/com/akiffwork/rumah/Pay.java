@@ -21,6 +21,7 @@ final class Pay {
     private static final String SEP = "\u001e";
     // Apps whose name looks like a bank or e-wallet are watched by default. Anything else must be switched on by hand.
     static final Pattern SOCIAL = Pattern.compile("sent you|sent a|shared|a post|a reel|a photo|a video|a link|a message|replied|mentioned|liked|commented", Pattern.CASE_INSENSITIVE);
+    static final Pattern PROMO = Pattern.compile("\\b(deals?|vouchers?|promos?|promotions?|coupons?|discounts?|offers?|flash sale|claim|redeem|grab (it|yours|now)|use it|shop now|limited time|free (gift|shipping|delivery))\\b|\\d+\\s?% off", Pattern.CASE_INSENSITIVE);
     static final Pattern FIN = Pattern.compile("bank|maybank|\\bmae\\b|m2u|cimb|octo|rhb|public ?bank|pbe|hong ?leong|hlb|connect|ambank|amonline|bsn|islam|muamalat|affin|alliance|ocbc|uob|hsbc|standard chartered|agro|rakyat|bank ?rakyat|touch ?'?n ?go|tng|ewallet|e-wallet|boost|bigpay|wise|setel|mcash|duitnow|gxbank|gx bank|aeon|ryt|kaf|al rajhi|sc mobile|citi|maybank", Pattern.CASE_INSENSITIVE);
 
     /** Whether payment notifications from this app are sent to Rumah. */
