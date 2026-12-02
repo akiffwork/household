@@ -976,7 +976,7 @@ function vMoney(){ const k = ui.month; let h = segBar([['budget','Budget'],['bil
 
 /* ---------- payment alerts inbox ---------- */
 // Bank/e-wallet payments sent in by a phone automation (see functions/index.js payIn) wait here, private to me, until logged or ignored.
-let INBOX = [];
+let INBOX = [], inboxSeen = false;
 const PAY_URL = 'https://asia-southeast1-snagwise.cloudfunctions.net/payIn';
 function inboxDel(id){ INBOX = INBOX.filter(x => x.id !== id); if (fs) guard(FB.deleteDoc(DP('inbox', id))); else { try { localStorage.setItem('rumah-demo:inbox', JSON.stringify(INBOX)); } catch(e) {} } render(); }
 const CAT_HINTS = [[/lotus|tesco|mydin|aeon|giant|econsave|speedmart|99 ?speed|jaya grocer|village grocer|nsk|kk ?mart|runcit|pasar|mart\b|grocer|borong/i, /grocer|dapur|barang/i],
@@ -998,7 +998,9 @@ function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member u
  const code = v => '<div style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;background:var(--layer);padding:8px;border-radius:8px">'+esc(v)+'</code><button type="button" class="btn ghost sm" data-copy="'+esc(v)+'">Copy</button></div>';
  openSheet({title: 'Payment alerts', submit: 'Done', body:
   '<p class="note">When you pay by bank QR, your phone sends the amount here. Rumah then shows it under "Payments to log" and sends you a notification, so you just pick the category. Only you see your payments.</p>' +
-  (k ? '<div class="banner" id="payLast" style="font-size:13px">Checking the last alert…</div><b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
+  (k ? '<div class="banner" id="payLast" style="font-size:13px">Checking the last alert…</div>' +
+   '<div class="row" style="border:0"><div class="main"><div class="t">Notifications on this phone</div><div class="m">'+(!('Notification' in window) ? 'Not supported here. On iPhone, open Rumah from the Home Screen icon.' : Notification.permission === 'granted' ? (pushDone ? 'On, and this phone is registered.' : 'Allowed, registering this phone…') : Notification.permission === 'denied' ? 'Blocked. Allow notifications for Rumah in your phone settings.' : 'Not turned on yet.')+'</div></div>'+('Notification' in window && Notification.permission === 'default' ? '<button type="button" class="btn sm" data-act="notify">Turn on</button>' : '<button type="button" class="btn ghost sm" id="payTest">Test</button>')+'</div>' +
+   '<b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
    '<details class="who"><summary>Android: MacroDroid (free)</summary><ol style="padding-left:18px;margin:6px 0">' +
    '<li>Install MacroDroid from Play Store. Add macro.</li><li><b>Trigger</b>: Notification → Notification received → pick your bank apps (MAE, CIMB OCTO, RHB, Bank Islam, TNG…) → Text contains <b>RM</b>.</li>' +
    '<li><b>Action</b>: Web interactions → HTTP request. Method <b>GET</b>, URL below. Under Query parameters add <b>t</b> = <code>[notification_title] [notification]</code> (use the … button to insert them).</li>' +
@@ -1010,6 +1012,7 @@ function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member u
    '<p class="note">Apple Pay cards: use the <b>Transaction</b> automation instead and put Amount and Merchant in the link as <code>&amt=</code> and <code>&to=</code>.</p></details>'
   : '<button type="button" class="btn" id="newPayKey" style="width:100%">Turn on payment alerts</button>'),
   onSubmit: () => {} });
+ const pt = $('#payTest'); if (pt) pt.onclick = () => { pt.disabled = true; fetch(url + '&src=Test&amt=1&to=' + encodeURIComponent('Test payment')).then(r => r.text()).then(t => toast(t === 'ok' ? 'Test sent. A notification should appear in a few seconds, and it is under Payments to log.' : 'Rumah said: ' + t), () => toast('Could not reach Rumah. Check your connection.')).finally(() => { pt.disabled = false; }); };
  const pl = $('#payLast'); if (pl) { const show = l => { pl.innerHTML = l && l.at ? 'Last alert '+esc(ago(l.at))+': <b>'+esc(l.res)+'</b>'+(l.t ? '<br><span class="m">“'+esc(l.t)+'”</span>' : '') : 'No alert has arrived yet. Make a small payment, or open your link with &amt=1&to=Test added.'; };
   if (fs) FB.getDoc(D('paykeys', k)).then(s => show((s.data()||{}).last)).catch(() => { pl.textContent = 'Could not check the last alert.'; }); else show(null); }
  const nb = $('#newPayKey'); if (nb) nb.onclick = async () => { await makePayKey(); closeSheet(); setTimeout(payAlertsForm, 60); toast('Your payment link is ready'); };
@@ -1373,7 +1376,7 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
   const denied = e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); };
   unsubs = [...PRIV.map(c => FB.onSnapshot(PC(c), s => { SPv[c] = s.docs.map(x => ({id: x.id, ...x.data()})); merge(c); render(); }, e => console.warn('private', c, e.code))),
    FB.onSnapshot(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), s => { myMoney = s.data() || {}; render(); }, e => console.warn('money', e.code)),
-   FB.onSnapshot(PC('inbox'), s => { INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); render(); }, e => console.warn('inbox', e.code))];
+   FB.onSnapshot(PC('inbox'), s => { const before = new Set(INBOX.map(x => x.id)), first = !inboxSeen; inboxSeen = true; INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); if (!first) INBOX.filter(x => !before.has(x.id)).forEach(x => toast('New payment ' + rm2(x.amt) + (x.to ? ' to ' + x.to : ''), {icon: 'info', action: {label: 'Log', fn: () => logInbox(x)}, ms: 10000})); render(); }, e => console.warn('inbox', e.code))];
   unsubs.push(...COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { const rows = s.docs.map(x => ({id: x.id, ...x.data()})); if (PRIV.includes(c)) { SS[c] = rows; merge(c); } else S[c] = rows; if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
    denied)));
  });

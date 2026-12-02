@@ -108,7 +108,7 @@ exports.payIn = functions
       const tokens = tokSnap.docs.map(d => d.id);
       const r = await admin.messaging().sendEachForMulticast({
         tokens,
-        data: { title: `Log RM ${amt.toFixed(2)}${to ? ' at ' + to : ''}?`, body: 'Tap to add it to Rumah', url: './#home', tag: `pay-${ref.id}` },
+        data: { title: `Log RM ${amt.toFixed(2)}${to ? ' at ' + to : ''}?`, body: 'Tap to add it to Rumah', url: './#home', tag: `pay-${ref.id}`, always: '1' },
         webpush: { headers: { Urgency: 'high', TTL: '86400' } },
       });
       await Promise.all(r.responses.map((x, i) =>
