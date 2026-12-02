@@ -72,7 +72,7 @@ exports.noteAdded = functions
 // GET or POST .../payIn?k=<key>&t=<notification text>  (or amt=12.50&to=Shop).
 // The key maps to one person in households/<h>/paykeys/<key>; the payment lands in that person's
 // private inbox (people/<email>/inbox) and their phones get a "log it?" push.
-const PAID = /\b(?:paid|payment|pay|spent|purchase|debited|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
+const PAID = /\b(?:paid|payment|spent|purchase|debited|deducted|charged|transaction|successful(?:ly)? paid|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
 const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
 function parsePay(t) {
   const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
@@ -93,7 +93,8 @@ exports.payIn = functions
     if (!ks.exists) return res.status(403).send('unknown key');
     const { email, member } = ks.data();
     const t = String(q.t || '').slice(0, 400);
-    if (t && GOT.test(t) && !PAID.test(t)) return res.status(200).send('ignored: money in');
+    // With "any app" selected on the phone, promos also mention RM, so a notification must read like a payment.
+    if (t && !PAID.test(t)) return res.status(200).send(GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment');
     const p = parsePay(t);
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
     const to = String(q.to || '').slice(0, 80).trim() || p.to;
