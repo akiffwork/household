@@ -94,6 +94,8 @@ const QUIET = new Set(['newFor']);
 const raw = {add: api.add, set: api.set, upd: api.upd, del: api.del};
 const stampNow = () => new Date().toISOString();
 const histAdd = (x, a) => [...((x && x.hist) || []), {by: meId() || '', at: stampNow(), a}].slice(-12);
+function addWithId(c, d){ const id = rid(); api.set(c, id, {...d, ex: false, edBy: meId() || '', edAt: stampNow(), hist: histAdd(null, 'added')}); return id; }
+const catLike = re => (S.cats.find(c => re.test(c.name)) || S.cats[0] || {}).id || '';
 api.add = (c, d) => TRACK.has(c) ? raw.add(c, {...d, edBy: meId() || '', edAt: stampNow(), hist: histAdd(null, 'added')}) : raw.add(c, d);
 api.set = (c, id, d) => { if (TRACK.has(c) && S.trash && S.trash.some(t => t.id === c + '__' + id)) raw.del('trash', c + '__' + id); return raw.set(c, id, d); };
 api.upd = (c, id, d, quiet) => { if (!TRACK.has(c) || quiet || Object.keys(d).every(k => QUIET.has(k))) return raw.upd(c, id, d); const x = (S[c] || []).find(y => y.id === id); return raw.upd(c, id, {...d, edBy: meId() || '', edAt: stampNow(), hist: histAdd(x, 'changed')}); };
@@ -231,7 +233,7 @@ function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; 
  onDelete: x.id ? () => { const prev = strip(x); api.del('spend', x.id); toast('Removed', {undo: () => api.set('spend', x.id, prev), ms: 6000}); setTimeout(() => { if (!byId('spend', x.id)) delFile(x.file); }, 6500); } : null,
  onSubmit: async f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, note: f.note.value.trim(), who: f.who.value, ...scopeData(f, x)};
   try { const nf = await getAtt(f, d.priv); if (nf !== undefined) d.file = nf; else if (x.file && !!x.file.priv !== !!d.priv) d.file = x.file; } catch(e) { $('#attMsg').textContent = attachErr(e); return false; }
-  saveItem('spend', x, d); if (x._inbox) inboxDel(x._inbox); } }); wireScope(); const getAtt = wireAttach(x.file); }
+  saveItem('spend', x, d); if (x._inbox) inboxDel(x._inbox); if (x._shop) { markBuys(unloggedBuys()); toast('Shop logged as one spending. Terima kasih!', {icon: 'ok'}); } } }); wireScope(); const getAtt = wireAttach(x.file); }
 
 // Category names are shared. Limits belong to the view: Household limits sit on the category, my own limits sit in my private money doc.
 const limScope = () => ui.tab === 'money' && ui.scope === 'mine' ? 'mine' : ui.tab === 'money' && ui.scope && ui.scope !== 'home' ? 'other' : 'home';
@@ -270,9 +272,15 @@ function billToGoal(b, k, on){ const g = b.goalId && byId('goals', b.goalId); if
 function goalForm(g){ g = g || {saved:0}; openSheet({item: g, col: 'goals', title: g.id ? 'Edit goal' : 'New savings goal', submit:'Save', body:
  field('Saving for', inp('name', g.name, 'required placeholder="e.g. Emergency fund, Raya, Umrah" autocomplete="off"')) +
  '<div class="two"><div>'+field('Target (RM)', inp('target', g.target, 'inputmode="decimal"'))+'</div><div>'+field('Saved so far (RM)', inp('saved', g.saved, 'inputmode="decimal"'))+'</div></div>' +
- field('Reach it by (optional)', inp('by', g.by, 'type="month"')) + field('Kept where (optional)', inp('where', g.where, 'placeholder="e.g. ASB, Tabung Haji, FD"')) + scopeFields(g),
+ field('Reach it by (optional)', inp('by', g.by, 'type="month"')) + field('Kept where (optional)', inp('where', g.where, 'placeholder="e.g. ASB, Tabung Haji, FD"')) +
+ (() => { const sb = saveBill(g); return '<div class="two"><div>'+field('Save each month (RM, optional)', inp('mamt', sb ? sb.amt : '', 'inputmode="decimal" placeholder="e.g. 200"'))+'</div><div>'+field('On day', inp('mday', sb ? sb.day : '', 'type="number" min="1" max="31" inputmode="numeric" placeholder="e.g. 25"'))+'</div></div><p class="note" style="margin-top:-4px">It shows in Commitments each month. Tick it when the money moves and it is added here.</p>'; })() + scopeFields(g),
  onDelete: g.id ? () => { const prev = strip(g); api.del('goals', g.id); toast('Goal removed', () => api.set('goals', g.id, prev)); } : null,
- onSubmit: f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, target: num(f.target.value), saved: num(f.saved.value), by: f.by.value, where: f.where.value.trim(), ...scopeData(f, g)}; saveItem('goals', g, g.id ? d : {...d, log:[]}); } }); wireScope(); }
+ onSubmit: f => { const name = f.name.value.trim(); if (!name) { f.name.focus(); return false; } const d = {name, target: num(f.target.value), saved: num(f.saved.value), by: f.by.value, where: f.where.value.trim(), ...scopeData(f, g)}; let gid = g.id; if (gid) saveItem('goals', g, d); else gid = addWithId('goals', {...d, log: []});
+  const ma = num(f.mamt.value), md = Math.min(31, Math.max(1, parseInt(f.mday.value) || 25)), sb = saveBill(g.id ? g : {id: gid});
+  if (ma && sb) api.upd('bills', sb.id, {amt: ma, day: md, name: 'Save for ' + name, scope: d.scope, owner: d.owner, priv: d.priv, paidFrom: d.paidFrom});
+  else if (ma) api.add('bills', {name: 'Save for ' + name, amt: ma, day: md, kind: 'Saving', goalId: gid, ends: '', who: '', remind: 0, paid: {}, scope: d.scope, owner: d.owner, priv: d.priv, paidFrom: d.paidFrom, ex: false});
+  else if (sb) api.del('bills', sb.id); } }); wireScope(); }
+const saveBill = g => g && g.id ? S.bills.find(b => b.kind === 'Saving' && b.goalId === g.id) : null;
 
 function depositForm(g){ openSheet({title:'Add to ' + g.name, submit:'Add', body:
  field('Amount (RM)', inp('amt','','inputmode="decimal" required placeholder="0.00"')) + '<label class="cb"><input type="checkbox" name="wd"> This is a withdrawal</label>',
@@ -503,7 +511,7 @@ function moneyParts(k, view){ const sv = savedIn(k, view);
   : [['Chip-in', myChip(k), '#fff1e2'], ...(nafOut(k) ? [['Nafkah', nafOut(k), '#e8b4a0']] : []), ...(zakatOut(k) ? [['Zakat', zakatOut(k), '#a9c4a0']] : []), ...(givenFrom(meId(), k) ? [['Given to family', Math.max(0, givenFrom(meId(), k) - repaidTo(meId(), k)), '#d9a98f']] : []), ['My commitments', sum(activeBills(k, fromMe), b => b.amt), '#f6d37f'], ['My spending', sum(monthSpend(k, fromMe), x => x.amt), '#7d3a26']];
  return sv ? [...p, ['Saved', sv, '#8fb08a']] : p; }
 // Money put into savings goals this month (withdrawals count back). Goals follow their Paid from.
-const savedIn = (k, view) => sum(S.goals.filter(g => view === 'me' ? fromMe(g) : fromPot(g)), g => sum((g.log||[]).filter(l => l.d && !l.bill && ym(l.d) === k), l => Number(l.a) || 0));
+const savedIn = (k, view) => sum(S.goals.filter(g => view === 'me' ? fromMe(g) : fromPot(g)), g => sum((g.log||[]).filter(l => l.d && !l.bill && !l.out && ym(l.d) === k), l => Number(l.a) || 0));
 const incOf = (k, view) => view === 'me' ? (Number(myMoney.income) || 0) + nafIn(k) : potIn(k);
 const CARRY_START = '2026-11';
 // Starting point for carry forward: a month and what was already there at its start. Set with "Adjust balance".
@@ -573,7 +581,7 @@ function vHome(){ const k = ym(today()); const t = today();
  h += inboxCard() + checkCard();
  { const wa = S.wishes.filter(w => w.status === 'asked'); if (wa.length) h += '<div class="card"><h3>Wishes from the kids <a href="#wishes">All</a></h3>'+wa.slice(0, 3).map(wishRow).join('')+'</div>'; }
  { const id = meId(), mine = due.filter(c => id && c.who === id), any = due.filter(c => !c.who), rest = due.filter(c => c.who && c.who !== id), mySoon = soon.filter(c => id && c.who === id), doneToday = S.chores.some(c => (c.done||[]).some(e => e.d === t && (!id || e.by === id)));
-  h += '<div class="card"><h3>'+(id ? 'Your chores today' : 'Chores today')+' <span style="display:flex;gap:12px"><button class="link" data-act="tolong">Minta tolong</button><a href="#chores">All chores</a></span></h3>' + (mine.length ? mine.map(choreRow).join('') : !S.chores.length ? '<div class="m" style="color:var(--muted)">No chores yet. <button class="link" data-act="chore">Add a chore</button></div>' : '<div class="m" style="color:var(--pandan);font-weight:700">'+(doneToday ? 'All yours are done. Terima kasih!' : 'Nothing for you today.')+'</div>') +
+  h += '<div class="card"><h3>'+(id ? 'Your chores today' : 'Chores today')+' <span style="display:flex;gap:12px"><button class="link" data-act="ask">Ask</button><a href="#chores">All chores</a></span></h3>' + (mine.length ? mine.map(choreRow).join('') : !S.chores.length ? '<div class="m" style="color:var(--muted)">No chores yet. <button class="link" data-act="chore">Add a chore</button></div>' : '<div class="m" style="color:var(--pandan);font-weight:700">'+(doneToday ? 'All yours are done. Terima kasih!' : 'Nothing for you today.')+'</div>') +
    (any.length ? '<div class="subhead">Anyone can do</div>' + any.map(choreRow).join('') : '') + (mySoon.length ? '<details style="margin-top:6px"><summary>Yours in the next 2 days ('+mySoon.length+')</summary>'+mySoon.map(choreRow).join('')+'</details>' : '') + '</div>';
   if (rest.length) { const by = [...new Set(rest.map(c => c.who))]; h += '<details class="card"><summary>Everyone else today <span class="m">'+rest.length+' · '+by.map(w => esc(mName(w))).join(', ')+'</span></summary>' + by.map(w => '<div class="subhead">'+esc(mName(w))+'</div>' + rest.filter(c => c.who === w).map(choreRow).join('')).join('') + '</details>'; } }
  h += '<div class="card"><h3>Shopping list <a href="#groceries">Open</a></h3>' + (need.length ? '<div style="font-size:15px">'+need.slice(0,8).map(g => '<span class="tag '+(g.st==='low'?'soon':'')+'" style="display:inline-block;margin:0 6px 6px 0;font-size:13px">'+esc(g.name)+'</span>').join('')+(need.length > 8 ? '<span class="m"> and '+(need.length-8)+' more</span>' : '')+'</div>' : '<div class="m" style="color:var(--muted)">Nothing to buy.</div>') + '</div>';
@@ -726,7 +734,7 @@ const noteFresh = n => noteForMe(n) && !(n.seen || []).includes(meId());
 function notesCard(){ const ns = [...S.notes].sort((a,b) => (b.at||'').localeCompare(a.at||''));
  const one = n => { const hearts = (n.hearts || []); const mine = hearts.includes(meId());
   return '<div class="note-p'+(noteFresh(n) ? ' fresh' : '')+'" style="--nc:'+NOTE_COL[(n.color||0) % NOTE_COL.length]+'"><div class="nt">'+esc(n.text).replace(/\n/g,'<br>')+'</div><div class="nm">'+esc(mName(n.from))+' → '+(n.to ? esc(mName(n.to)) : 'Everyone')+' · '+ago(n.at)+'</div><div class="na"><button class="nh'+(mine?' on':'')+'" data-nheart="'+esc(n.id)+'" aria-label="Love this note">♥'+(hearts.length ? ' '+hearts.length : '')+'</button><button class="link" data-nreply="'+esc(n.id)+'">Reply</button><button class="link" data-ndone="'+esc(n.id)+'">Done</button></div></div>'; };
- return '<div class="card"><h3>Notes for each other <button class="link" data-act="note">+ Leave a note</button></h3>' + (ns.length ? '<div class="notes">'+ns.slice(0,6).map(one).join('')+'</div>'+(ns.length > 6 ? '<details><summary>Older notes ('+(ns.length-6)+')</summary><div class="notes">'+ns.slice(6).map(one).join('')+'</div></details>' : '') : '<div class="m" style="color:var(--muted)">No notes yet. Leave one: "Dah beli susu", "Jangan lupa ambil Aiman pukul 1", or just "Love you".</div>') + '</div>'; }
+ return '<div class="card"><h3>Notes for each other <button class="link" data-act="ask">+ Ask or note</button></h3>' + (ns.length ? '<div class="notes">'+ns.slice(0,6).map(one).join('')+'</div>'+(ns.length > 6 ? '<details><summary>Older notes ('+(ns.length-6)+')</summary><div class="notes">'+ns.slice(6).map(one).join('')+'</div></details>' : '') : '<div class="m" style="color:var(--muted)">No notes yet. Leave one: "Dah beli susu", "Jangan lupa ambil Aiman pukul 1", or just "Love you".</div>') + '</div>'; }
 function noteForm(to){ const others = S.members.filter(m => m.id !== meId());
  openSheet({title:'Leave a note', submit:'Post note', body:
   '<label>For</label><div class="chips" style="margin-bottom:0"><label class="chip"><input type="radio" name="to" value=""'+(to ? '' : ' checked')+' hidden>Everyone</label>'+others.map(m => '<label class="chip"><input type="radio" name="to" value="'+esc(m.id)+'"'+(to === m.id ? ' checked' : '')+' hidden>'+esc(m.name)+'</label>').join('')+'</div>' +
@@ -869,10 +877,17 @@ function vHouse(){ const all = S.upkeep, t = today();
   h += '<div class="card"><h3>Future plans <span class="m">'+rm(sum(a, x => x.budget))+' total</span></h3>' + (a.length ? a.map(houseRow).join('') : empty('No plans yet', 'Dream a little: swap out the sofa, build a kitchen cabinet, repaint the living room. Give each a budget and a target month.', 'Add a plan', 'house')) + '<p class="note">Tip: for a big plan, pick "Start a new savings goal" in its form. The tabung progress then shows here.</p></div>';
   if (done.length) h += '<details class="card"><summary>Done ('+done.length+')</summary>'+done.map(houseRow).join('')+'</details>'; }
  return h; }
-function houseDone(x){ const prev = strip(x);
- if (x.kind === 'service') { const nx = addMonthsDate(t0(x), x.every || 6); api.upd('upkeep', x.id, {log: [...(x.log||[]), {d: today(), by: meId() || ''}].slice(-60), next: nx}); return toast(x.title + ' done. Next one ' + dShort(nx) + '.', {icon: 'ok', undo: () => api.set('upkeep', x.id, prev), action: x.budget ? {label: 'Log spending', fn: () => spendForm(houseSpend(x))} : null, ms: 8000}); }
- api.upd('upkeep', x.id, {doneAt: today(), cost: x.budget || 0});
- toast((x.kind === 'plan' ? 'Done: ' : 'Fixed: ') + x.title + '. Alhamdulillah!', {icon: 'party', undo: () => api.set('upkeep', x.id, prev), action: x.budget ? {label: 'Log spending', fn: () => spendForm(houseSpend(x))} : null, ms: 8000}); }
+function houseDone(x){ const prev = strip(x), g = x.goalId && byId('goals', x.goalId), svc = x.kind === 'service';
+ openSheet({title: (x.kind === 'repair' ? 'Fixed: ' : 'Done: ') + x.title, submit: 'Done', body:
+  field('What did it cost? (RM)', inp('amt', x.budget || '', 'inputmode="decimal" placeholder="Leave empty if nothing"')) +
+  (g ? '<label class="cb"><input type="checkbox" name="tab" checked> Take it from the tabung "'+esc(g.name)+'" ('+rm2(g.saved||0)+' saved)</label>' : '') + payerSel(x) +
+  '<p class="note">'+(g ? 'Money from the tabung was set aside already, so it does not count against this month\'s budget. ' : '')+'Otherwise the cost is logged as spending in Money, so you do not need to add it again.</p>',
+  onSubmit: f => { const amt = num(f.amt.value), pf = f.paidFrom.value, undo = [() => api.set('upkeep', x.id, prev)]; let nx = '', how = '';
+   if (svc) { nx = addMonthsDate(t0(x), x.every || 6); api.upd('upkeep', x.id, {log: [...(x.log||[]), {d: today(), by: meId() || '', a: amt}].slice(-60), next: nx, paidFrom: pf}); }
+   else api.upd('upkeep', x.id, {doneAt: today(), cost: amt, paidFrom: pf});
+   if (amt && g && f.tab && f.tab.checked) { const gp = strip(g); api.upd('goals', g.id, {saved: Math.max(0, Math.round(((g.saved||0) - amt)*100)/100), log: [...(g.log||[]), {d: today(), a: -amt, by: meId() || '', out: 1, up: x.id}].slice(-60)}); undo.push(() => api.set('goals', g.id, gp)); how = ', ' + rm2(amt) + ' taken from ' + g.name; }
+   else if (amt) { const sid = addWithId('spend', {...houseSpend({...x, paidFrom: pf}), amt, cat: catLike(/house|rumah|repair|baiki|maint|util/i), who: meId() || ''}); undo.push(() => api.del('spend', sid, true)); how = ', ' + rm2(amt) + ' logged as spending'; }
+   toast((svc ? x.title + ' done' + how + '. Next one ' + dShort(nx) : (x.kind === 'plan' ? 'Done: ' : 'Fixed: ') + x.title + how + '. Alhamdulillah!'), {icon: svc ? 'ok' : 'party', undo: () => undo.forEach(u => u()), ms: 8000}); } }); }
 const houseSpend = x => { const pf = x.paidFrom || 'home', home = pf === 'home' || pf !== meId(); return {date: today(), amt: x.budget, note: x.title, cat: (S.cats[0]||{}).id || '', scope: home ? 'home' : 'mine', paidFrom: pf}; };
 const t0 = x => { const d = svcDue(x); return d > today() ? d : today(); };
 /* ---------- done list and rewards ---------- */
@@ -993,6 +1008,8 @@ function tolongText(to, chores, buys, extra){ const me = mName(meId()) || 'Saya'
  if (buys.length) parts.push((chores.length ? 'Tolong beli juga ' : (who ? who + ', tolong beli ' : 'Tolong beli ')) + joinMs(buys) + '.');
  if (extra) parts.push(extra);
  return parts.join(' ') + '\nTerima kasih! Love, ' + me + ' 💕'; }
+function askForm(){ openSheet({title: 'Ask someone', body: '<div class="menu"><button type="button" data-ask="note">Leave a note<span class="m" style="display:block;font-weight:500">A message on Home, no task</span></button><button type="button" data-ask="tolong">Minta tolong<span class="m" style="display:block;font-weight:500">Ask for a few things to do or buy, with a nice message</span></button><button type="button" data-ask="chore">Give a chore<span class="m" style="display:block;font-weight:500">A task with a due date, repeats and points</span></button></div>'});
+ document.querySelectorAll('[data-ask]').forEach(b => b.onclick = () => { closeSheet(); setTimeout(() => ({note: () => noteForm(), tolong: () => tolongForm(), chore: () => choreForm()})[b.dataset.ask](), 50); }); }
 function tolongForm(to, mode){ const others = S.members.filter(m => m.id !== meId()); if (!others.length) return toast('Add family members under Household first.'); to = to || (spouse() || others[0]).id;
  const ch = sortChores(S.chores.filter(c => choreOpen(c) && (!c.due || diff(c.due) <= 7))), need = S.groceries.filter(g => g.st !== 'ok');
  const box = (name, v, l, sub) => '<label class="cb" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0"><input type="checkbox" name="'+name+'" value="'+esc(v)+'"><span>'+esc(l)+(sub ? ' <span class="m">'+esc(sub)+'</span>' : '')+'</span></label>';
@@ -1011,7 +1028,7 @@ function tolongForm(to, mode){ const others = S.members.filter(m => m.id !== meI
    if (f.assign && f.assign.checked) cs.filter(c => c.who !== toV).forEach(c => api.upd('chores', c.id, {who: toV, newFor: toV, tolongAt: stampNow()}));
    gs.forEach(g => api.upd('groceries', g.id, {askTo: toV}));
    toast('Sent to ' + mName(toV) + '. Terima kasih!', {icon: 'heart'}); } });
- const sf = $('#sheetForm'), prev = () => { const toV = [...sf.querySelectorAll('[name=to]')].find(r => r.checked)?.value; sf.querySelectorAll('.chips .chip').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+ const sf = $('#sheetForm'), prev = () => { if (!$('#tlPrev') || !sf.extra) { sf.removeEventListener('input', prev); sf.removeEventListener('change', prev); return; } const toV = [...sf.querySelectorAll('[name=to]')].find(r => r.checked)?.value; sf.querySelectorAll('.chips .chip').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
   $('#tlPrev').innerHTML = esc(tolongText(toV, [...sf.querySelectorAll('[name=ch]:checked')].map(i => (byId('chores', i.value)||{}).title || ''), [...sf.querySelectorAll('[name=gb]:checked')].map(i => { const g = byId('groceries', i.value) || {}; return (g.name || '') + (g.qty ? ' (' + g.qty + ')' : ''); }), sf.extra.value.trim())).replace(/\n/g, '<br>'); };
  sf.addEventListener('input', prev); sf.addEventListener('change', prev); prev(); }
 /* ---------- payment alerts inbox ---------- */
@@ -1084,8 +1101,15 @@ function boughtForm(g){ const pi = priceInfo(g), last = (g.buys || []).slice(-1)
   onSubmit: f => { const price = num(f.price.value); const prev = strip(g); const d = {st: 'ok', askTo: ''}; if (price) d.buys = [...(g.buys || []), {d: today(), price, n: num(f.n.value), unit: f.unit.value.trim().toLowerCase(), shop: f.shop.value.trim(), by: meId() || ''}].slice(-40);
    api.upd('groceries', g.id, d); toast('Bought ' + g.name + (price ? ', ' + rmE(price) + ' saved' : ''), () => api.set('groceries', g.id, prev)); } });
  $('#skipPrice').onclick = () => { const prev = strip(g); closeSheet(); api.upd('groceries', g.id, {st: 'ok', askTo: ''}); toast('Bought ' + g.name, () => api.set('groceries', g.id, prev)); }; }
+// Done shopping: what I bought today with prices becomes one spending entry (or is marked as already logged).
+const unloggedBuys = () => S.groceries.flatMap(g => (g.buys || []).map((b, i) => ({g, b, i}))).filter(x => x.b.d === today() && x.b.price > 0 && !x.b.sp && (x.b.by || '') === (meId() || ''));
+function markBuys(list){ const by = {}; list.forEach(x => (by[x.g.id] = by[x.g.id] || []).push(x.i)); Object.entries(by).forEach(([id, is]) => { const g = byId('groceries', id); if (g) api.upd('groceries', id, {buys: (g.buys || []).map((b, i) => is.includes(i) ? {...b, sp: 1} : b)}); }); }
+function shopDone(){ const bt = unloggedBuys(); if (!bt.length) return; const shops = [...new Set(bt.map(x => x.b.shop).filter(Boolean))];
+ spendForm({date: today(), amt: Math.round(sum(bt, x => x.b.price) * 100) / 100, cat: catLike(/grocer|barang|dapur|basah|pasar|runcit|food|makan/i), note: 'Groceries' + (shops.length === 1 ? ' at ' + shops[0] : '') + ': ' + bt.map(x => x.g.name).join(', ').slice(0, 120), _shop: true}); }
+function shopCard(){ const bt = unloggedBuys(); if (!bt.length) return ''; const t = sum(bt, x => x.b.price);
+ return '<div class="card ask"><h3>Done shopping? <span class="m">'+bt.length+' bought today</span></h3><div class="m">'+esc(bt.map(x => x.g.name).join(', '))+'</div><div class="acts"><button type="button" class="btn" data-act="shopdone">Log '+rm2(t)+' as one spending</button><button type="button" class="btn ghost" data-act="shoplogged">Already logged</button></div><p class="note" style="margin-bottom:0">Tap Already logged if Auto-log or someone else already logged this shop.</p></div>'; }
 function vGroceries(){ const need = S.groceries.filter(g => g.st !== 'ok'), have = S.groceries.filter(g => g.st === 'ok');
- let h = '<form class="qa" id="gAdd"><input id="gName" placeholder="Add an item, e.g. telur" autocomplete="off" aria-label="Item"><select id="gAisle" aria-label="Aisle">'+AISLES.map(a => opt(a,a,ui.aisle||'Other')).join('')+'</select><button class="btn">Add</button></form>';
+ let h = '<form class="qa" id="gAdd"><input id="gName" placeholder="Add an item, e.g. telur" autocomplete="off" aria-label="Item"><select id="gAisle" aria-label="Aisle">'+AISLES.map(a => opt(a,a,ui.aisle||'Other')).join('')+'</select><button class="btn">Add</button></form>' + shopCard();
  const ests = need.map(priceInfo).filter(Boolean), estT = sum(ests, x => x.est);
  h += '<div class="card"><h3>To buy <span style="display:flex;gap:14px"><span class="m">'+need.length+(ests.length ? ' · about '+rmE(estT)+(ests.length < need.length ? ' for '+ests.length+' priced' : '') : '')+'</span>'+(need.length ? '<button class="link" data-act="tolongbuy">Minta tolong</button><button class="link" data-act="copylist">Copy list</button>' : '')+'</span></h3>';
  if (!need.length) h += '<div class="m" style="color:var(--muted)">All stocked up. Add items above, or tap anything under "At home" when it runs out.</div>';
@@ -1208,7 +1232,7 @@ const listDone = l => (l.items || []).filter(i => i.done).length;
 function listCard(l){ const items = l.items || []; const n = listDone(l);
  let h = '<div class="card list"><h3><span>'+esc(l.title)+(l.date ? ' <span class="m">· '+esc(dShort(l.date))+'</span>' : '')+'</span><button class="link" data-edit-list="'+esc(l.id)+'">Edit</button></h3>';
  if (l.kind === 'note') return h + '<div class="notebody">'+esc(l.note || '').replace(/\n/g,'<br>')+'</div>'+(l.by && member(l.by) ? '<p class="note">From '+esc(mName(l.by))+'</p>' : '')+'</div>';
- if (items.length) h += '<div class="bar" style="margin:-4px 0 8px"><i style="width:'+(n/items.length*100).toFixed(1)+'%"></i></div><div class="m" style="color:var(--muted);margin-bottom:4px">'+n+' of '+items.length+' done'+(n ? ' · <button class="link" data-lreset="'+esc(l.id)+'">Untick all</button>' : '')+'</div>';
+ if (items.length) h += '<div class="bar" style="margin:-4px 0 8px"><i style="width:'+(n/items.length*100).toFixed(1)+'%"></i></div><div class="m" style="color:var(--muted);margin-bottom:4px">'+n+' of '+items.length+' done'+(n ? ' · <button class="link" data-lreset="'+esc(l.id)+'">Untick all</button>' : '')+(n < items.length ? ' · <button class="link" data-l2g="'+esc(l.id)+'">Send to groceries</button>' : '')+'</div>';
  h += items.map((it, i) => '<button class="litem'+(it.done ? ' on' : '')+'" data-litem="'+esc(l.id)+'|'+i+'"><span class="lbox">'+(it.done ? CHECK : '')+'</span><span>'+esc(it.t)+'</span></button>').join('');
  return h + '<form class="ladd" data-ladd="'+esc(l.id)+'"><input name="t" placeholder="Add an item" autocomplete="off" aria-label="Add an item to '+esc(l.title)+'"><button class="btn ghost">Add</button></form></div>'; }
 function vLists(){ const ls = S.lists.slice().sort((a,b) => (b.pin?1:0)-(a.pin?1:0) || String(b.at||'').localeCompare(String(a.at||'')));
@@ -1270,7 +1294,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-wish],[data-edit-house],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan],a[data-chore-seg]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({tolong: () => tolongForm(), tolongbuy: () => tolongForm(null, 'buy'), payalerts: () => { closeSheet(); setTimeout(payAlertsForm, 50); }, kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: () => { closeSheet(); setTimeout(settingsForm, 50); }, me: meForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({tolong: () => tolongForm(), tolongbuy: () => tolongForm(null, 'buy'), payalerts: () => { closeSheet(); setTimeout(payAlertsForm, 50); }, ask: askForm, shopdone: shopDone, shoplogged: () => { const bt = unloggedBuys(); markBuys(bt); toast('Marked ' + bt.length + ' item' + (bt.length === 1 ? '' : 's') + ' as already logged', {icon: 'ok'}); }, kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: () => { closeSheet(); setTimeout(settingsForm, 50); }, me: meForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -1289,6 +1313,8 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.money) { ui.money = d.money; if (t.tagName !== 'A') render(); return; }
  if (d.editList) return listForm(byId('lists', d.editList));
  if (d.litem) { const [lid, li] = d.litem.split('|'); return toggleItem(lid, +li); }
+ if (d.l2g) { const l = byId('lists', d.l2g); let n = 0; (l.items || []).filter(x => !x.done && x.t).forEach(x => { const ex = S.groceries.find(g => g.name.toLowerCase() === x.t.trim().toLowerCase()); if (ex) { if (ex.st === 'ok') { api.upd('groceries', ex.id, {st: 'need'}); n++; } } else { api.add('groceries', {name: x.t.trim(), aisle: 'Other', st: 'need', qty: '', ex: false}); n++; } });
+  return toast(n ? n + ' item' + (n === 1 ? '' : 's') + ' added to Groceries' : 'Already on the Groceries list', {icon: 'ok', action: {label: 'View', fn: () => { ui.plan = 'groceries'; render(); }}}); }
  if (d.lreset) { const l = byId('lists', d.lreset); return api.upd('lists', l.id, {items: (l.items||[]).map(x => ({...x, done:false}))}); }
  if (d.plan) { ui.plan = d.plan; if (t.tagName !== 'A') render(); return; }
  if (d.pick !== undefined && ui.mealCtx) { setMeal(ui.mealCtx[0], ui.mealCtx[1], d.pick); closeSheet(); return; }
