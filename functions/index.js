@@ -67,3 +67,48 @@ exports.noteAdded = functions
     await Promise.all(res.responses.map((r, i) =>
       !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
   });
+
+// Payment alerts from a phone (Android automation app or iPhone Shortcut).
+// GET or POST .../payIn?k=<key>&t=<notification text>  (or amt=12.50&to=Shop).
+// The key maps to one person in households/<h>/paykeys/<key>; the payment lands in that person's
+// private inbox (people/<email>/inbox) and their phones get a "log it?" push.
+const PAID = /\b(?:paid|payment|pay|spent|purchase|debited|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
+const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
+function parsePay(t) {
+  const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
+  const to = String(t).match(/\b(?:to|at|kepada|di)\s+([A-Za-z0-9][^\n.!]{1,60}?)(?=\s+(?:on|pada|via|using|with|ref|reference|for|from|successful(?:ly)?|berjaya|has|is)\b|[.!\n]|\s*$)/i);
+  return { amt: m ? Number(m[1]) : 0, to: to ? to[1].trim() : '' };
+}
+exports.payIn = functions
+  .region('asia-southeast1')
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') { res.set('Access-Control-Allow-Headers', 'Content-Type'); return res.status(204).send(''); }
+    const q = { ...(req.query || {}), ...(typeof req.body === 'object' && req.body ? req.body : {}) };
+    if (typeof req.body === 'string' && req.body && !q.t) q.t = req.body;
+    const key = String(q.k || '').trim(), h = String(q.h || 'rumah');
+    if (!/^[A-Za-z0-9]{16,64}$/.test(key) || !/^[a-z0-9_-]{1,40}$/.test(h)) return res.status(400).send('bad key');
+    const db = admin.firestore(), base = `households/${h}`;
+    const ks = await db.doc(`${base}/paykeys/${key}`).get();
+    if (!ks.exists) return res.status(403).send('unknown key');
+    const { email, member } = ks.data();
+    const t = String(q.t || '').slice(0, 400);
+    if (t && GOT.test(t) && !PAID.test(t)) return res.status(200).send('ignored: money in');
+    const p = parsePay(t);
+    const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
+    const to = String(q.to || '').slice(0, 80).trim() || p.to;
+    if (!amt || amt <= 0 || amt > 100000) return res.status(200).send('ignored: no amount');
+    const ref = await db.collection(`${base}/people/${email}/inbox`).add({ amt, to, t, src: String(q.src || '').slice(0, 30), at: new Date().toISOString() });
+    const tokSnap = await db.collection(`${base}/tokens`).where('member', '==', member).get();
+    if (!tokSnap.empty) {
+      const tokens = tokSnap.docs.map(d => d.id);
+      const r = await admin.messaging().sendEachForMulticast({
+        tokens,
+        data: { title: `Log RM ${amt.toFixed(2)}${to ? ' at ' + to : ''}?`, body: 'Tap to add it to Rumah', url: './#home', tag: `pay-${ref.id}` },
+        webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+      });
+      await Promise.all(r.responses.map((x, i) =>
+        !x.success && DEAD.test((x.error && x.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+    }
+    res.status(200).send('ok');
+  });

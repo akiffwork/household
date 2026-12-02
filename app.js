@@ -231,7 +231,7 @@ function spendForm(x){ x = x || {date: today(), cat: (S.cats[0]||{}).id || ''}; 
  onDelete: x.id ? () => { const prev = strip(x); api.del('spend', x.id); toast('Removed', {undo: () => api.set('spend', x.id, prev), ms: 6000}); setTimeout(() => { if (!byId('spend', x.id)) delFile(x.file); }, 6500); } : null,
  onSubmit: async f => { const amt = num(f.amt.value); if (!amt) { f.amt.focus(); return false; } const d = {amt, date: f.date.value || today(), cat: f.cat.value, note: f.note.value.trim(), who: f.who.value, ...scopeData(f, x)};
   try { const nf = await getAtt(f, d.priv); if (nf !== undefined) d.file = nf; else if (x.file && !!x.file.priv !== !!d.priv) d.file = x.file; } catch(e) { $('#attMsg').textContent = attachErr(e); return false; }
-  saveItem('spend', x, d); } }); wireScope(); const getAtt = wireAttach(x.file); }
+  saveItem('spend', x, d); if (x._inbox) inboxDel(x._inbox); } }); wireScope(); const getAtt = wireAttach(x.file); }
 
 // Category names are shared. Limits belong to the view: Household limits sit on the category, my own limits sit in my private money doc.
 const limScope = () => ui.tab === 'money' && ui.scope === 'mine' ? 'mine' : ui.tab === 'money' && ui.scope && ui.scope !== 'home' ? 'other' : 'home';
@@ -560,7 +560,7 @@ function vHome(){ const k = ym(today()); const t = today();
  let h = '';
  if (!S.members.length) h += '<div class="card"><h3>Set up your household</h3><p class="note" style="margin:0 0 12px">Add who lives here so chores and receipts can be assigned. Or fill the app with example data to look around first.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-act="settings">Add family members</button><button class="btn ghost" data-act="examples">Show example data</button></div></div>';
  h += clockCard() + notesCard();
- h += checkCard();
+ h += inboxCard() + checkCard();
  { const wa = S.wishes.filter(w => w.status === 'asked'); if (wa.length) h += '<div class="card"><h3>Wishes from the kids <a href="#wishes">All</a></h3>'+wa.slice(0, 3).map(wishRow).join('')+'</div>'; }
  { const id = meId(), mine = due.filter(c => id && c.who === id), any = due.filter(c => !c.who), rest = due.filter(c => c.who && c.who !== id), mySoon = soon.filter(c => id && c.who === id), doneToday = S.chores.some(c => (c.done||[]).some(e => e.d === t && (!id || e.by === id)));
   h += '<div class="card"><h3>'+(id ? 'Your chores today' : 'Chores today')+' <a href="#chores">All chores</a></h3>' + (mine.length ? mine.map(choreRow).join('') : !S.chores.length ? '<div class="m" style="color:var(--muted)">No chores yet. <button class="link" data-act="chore">Add a chore</button></div>' : '<div class="m" style="color:var(--pandan);font-weight:700">'+(doneToday ? 'All yours are done. Terima kasih!' : 'Nothing for you today.')+'</div>') +
@@ -947,6 +947,7 @@ function vMoney(){ const k = ui.month; let h = segBar([['budget','Budget'],['bil
  if (me()) h += '<div class="chips">'+[['home','Household'],['mine','Mine'], ...(spShared ? [[sp.id, sp.name + '\'s (shared)']] : [])].map(([v,l]) => '<button class="chip'+(sc===v?' on':'')+'" data-scope="'+esc(v)+'">'+esc(l)+'</button>').join('')+'</div>';
  const F = x => inScope(x, me() ? sc : 'home'); ui.scopeNew = sc === 'mine' ? 'mine' : 'home';
  if (ui.money !== 'savings') h += '<div class="mnav"><button data-mo="-1" aria-label="Previous month">‹</button><b>'+esc(mLabel(k))+'</b><button data-mo="1" aria-label="Next month">›</button></div>';
+ if (ui.money === 'budget') h += inboxCard();
  if (ui.money === 'budget') { const sp = monthSpend(k, F); const cats = S.cats.slice().sort((a,b) => (a.order||0)-(b.order||0)); const lim = sum(cats, c => limOf(c, me() ? (sc === 'home' ? 'home' : sc === 'mine' ? 'mine' : 'other') : 'home')), tot = sum(sp, x => x.amt);
   let bAvail = null, bSpent = 0;
   { const inc = sc === 'mine' ? (Number(myMoney.income)||0) + nafIn(k) : sc === 'home' ? potIn(k) : 0;
@@ -960,7 +961,7 @@ function vMoney(){ const k = ui.month; let h = segBar([['budget','Budget'],['bil
   if (!cats.length) return h + '<div class="card">'+empty('Set your monthly budget', 'Make categories like groceries and petrol with a monthly limit, then log spending as it happens.', 'Set up categories', 'cats')+'</div>';
   h += '<div class="card"><h3>By category <button class="link" data-act="cats">'+(sc === 'mine' ? 'Edit my limits' : sc === 'home' || !me() ? 'Edit limits' : 'Edit categories')+'</button></h3>' + (lim ? '<p class="note" style="margin:-4px 0 6px">Limits add up to '+rm(lim)+(bAvail != null ? (lim > bAvail ? ', '+rm(lim - bAvail)+' more than your budget for spending.' : ' of your '+rm(bAvail)+' budget for spending.') : '.')+'</p>' : '') + cats.map(c => { const s = sum(sp.filter(x => x.cat === c.id), x => x.amt); const cl = limOf(c, me() ? (sc === 'home' ? 'home' : sc === 'mine' ? 'mine' : 'other') : 'home'), p = cl ? s/cl*100 : 0; return '<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+esc(c.name)+'</b><span class="amt">'+rm(s)+' <span class="m">'+(cl ? '/ '+rm(cl) : 'no limit')+'</span></span></div><div class="bar"><i class="'+(p>100?'over':p>85?'warn':'')+'" style="width:'+Math.min(100,p).toFixed(1)+'%"></i></div></div>'; }).join('') + '</div>';
   const rows = sp.slice().sort((a,b) => b.date.localeCompare(a.date));
-  h += '<div class="card"><h3>Spending <span class="m">'+rows.length+' items</span></h3>' + (rows.length ? rows.map(x => { const c = S.cats.find(c => c.id === x.cat); return '<div class="row"><div class="main" data-edit-spend="'+esc(x.id)+'"><div class="t">'+esc(x.note || (c ? c.name : 'Spending'))+'</div><div class="m">'+clipMark(x.file)+esc(dShort(x.date))+' · '+esc(c ? c.name : 'No category')+(x.who ? ' · '+esc(mName(x.who)) : '')+scopeTag(x)+'</div></div><div class="amt">'+rm2(x.amt)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">Nothing logged this month. Tap + to add.</div>') + '</div>';
+  h += '<div class="card"><h3>Spending <span style="display:flex;gap:12px;align-items:center"><span class="m">'+rows.length+' items</span><button class="link" data-act="payalerts">Auto-log</button></span></h3>' + (rows.length ? rows.map(x => { const c = S.cats.find(c => c.id === x.cat); return '<div class="row"><div class="main" data-edit-spend="'+esc(x.id)+'"><div class="t">'+esc(x.note || (c ? c.name : 'Spending'))+'</div><div class="m">'+clipMark(x.file)+esc(dShort(x.date))+' · '+esc(c ? c.name : 'No category')+(x.who ? ' · '+esc(mName(x.who)) : '')+scopeTag(x)+'</div></div><div class="amt">'+rm2(x.amt)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">Nothing logged this month. Tap + to add.</div>') + '</div>';
  }
  if (ui.money === 'bills') { const bl = activeBills(k, F).sort((a,b) => (a.day||0)-(b.day||0)); const tot = sum(bl, b => b.amt), paid = sum(bl.filter(b => b.paid && b.paid[k]), b => b.amt); const inc = sc === 'mine' ? Number(myMoney.income)||0 : sc === 'home' ? potIn(k) : 0; const loans = sum(bl.filter(b => b.kind === 'Loan'), b => b.amt);
   h += '<div class="stats"><div class="stat"><div class="l">Each month</div><div class="v">'+rm(tot)+'</div></div><div class="stat"><div class="l">Still to pay</div><div class="v">'+rm(tot-paid)+'</div></div>'+(inc ? '<div class="stat"><div class="l">Loans vs income</div><div class="v" style="color:'+(loans/inc>.6?'var(--chili)':'inherit')+'">'+Math.round(loans/inc*100)+'%</div></div>' : '')+'</div>';
@@ -973,6 +974,44 @@ function vMoney(){ const k = ui.month; let h = segBar([['budget','Budget'],['bil
  }
  return h; }
 
+/* ---------- payment alerts inbox ---------- */
+// Bank/e-wallet payments sent in by a phone automation (see functions/index.js payIn) wait here, private to me, until logged or ignored.
+let INBOX = [];
+const PAY_URL = 'https://asia-southeast1-snagwise.cloudfunctions.net/payIn';
+function inboxDel(id){ INBOX = INBOX.filter(x => x.id !== id); if (fs) guard(FB.deleteDoc(DP('inbox', id))); else { try { localStorage.setItem('rumah-demo:inbox', JSON.stringify(INBOX)); } catch(e) {} } render(); }
+const CAT_HINTS = [[/lotus|tesco|mydin|aeon|giant|econsave|speedmart|99 ?speed|jaya grocer|village grocer|nsk|kk ?mart|runcit|pasar|mart\b|grocer|borong/i, /grocer|dapur|barang/i],
+ [/petronas|shell|petron|caltex|bhp|five|touch ?n ?go|tng|plus|toll|parking|park/i, /petrol|minyak|toll|transport|kereta/i],
+ [/restoran|restaurant|kedai makan|mamak|cafe|kopitiam|kfc|mcd|mcdonald|marrybrown|pizza|sushi|nasi|mee|warung|food|grab ?food|foodpanda|starbucks|zus|tealive|bakery/i, /eat|makan|food/i],
+ [/tnb|tenaga|syabas|air selangor|indah water|unifi|maxis|celcom|digi|umobile|yes\b|astro/i, /utilit|bil|top-?up/i],
+ [/klinik|clinic|farmasi|pharmacy|guardian|watsons|caring|hospital/i, /health|kesihatan|ubat/i],
+ [/sekolah|school|tadika|taska|kindergarten|book|popular|mph/i, /kid|school|anak/i]];
+function guessCat(to){ const t = String(to || '').toLowerCase(); if (!t) return '';
+ const past = S.spend.filter(x => x.note && x.note.toLowerCase() === t).sort((a, b) => (b.date||'').localeCompare(a.date||''))[0]; if (past && S.cats.some(c => c.id === past.cat)) return past.cat;
+ for (const [m, c] of CAT_HINTS) if (m.test(t)) { const cat = S.cats.find(x => c.test(x.name)); if (cat) return cat.id; } return ''; }
+function logInbox(x){ const last = S.spend.filter(s => s.who === meId()).sort((a, b) => (b.date||'').localeCompare(a.date||''))[0] || {};
+ spendForm({_inbox: x.id, amt: x.amt, note: x.to || '', date: x.at ? (d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'))(new Date(x.at)) : today(), cat: guessCat(x.to) || last.cat || (S.cats[0]||{}).id || '', who: meId(), scope: last.scope || 'home', paidFrom: last.paidFrom || meId(), priv: last.priv, owner: last.owner}); }
+function inboxCard(){ if (!INBOX.length) return ''; const a = INBOX.slice().sort((p, q) => (q.at||'').localeCompare(p.at||''));
+ return '<div class="card ask"><h3>Payments to log <button class="link" data-act="payalerts">Setup</button></h3>' + a.map(x => '<div class="row"><div class="main" data-loginbox="'+esc(x.id)+'"><div class="t">'+esc(x.to || 'Payment')+'</div><div class="m">'+esc(x.at ? (d => dShort(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')) + ', ' + fmtTime(String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')))(new Date(x.at)) : '')+(x.src ? ' · '+esc(x.src) : '')+'</div></div><div class="amt">'+rm2(x.amt)+'</div><div class="acts" style="display:flex;gap:6px;margin-left:8px"><button class="btn sm" data-loginbox="'+esc(x.id)+'">Log</button><button class="btn ghost sm" data-skipinbox="'+esc(x.id)+'" aria-label="Ignore">✕</button></div></div>').join('') + '</div>'; }
+const newKey = () => { const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); };
+async function makePayKey(){ const old = myMoney.payKey, k = newKey(); if (fs) { await FB.setDoc(D('paykeys', k), {email: myKey(), member: meId() || '', at: stampNow()}); if (old) guard(FB.deleteDoc(D('paykeys', old))); } saveMyMoney({payKey: k}); return k; }
+function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member under Household first.'); const k = myMoney.payKey, url = k ? PAY_URL + '?k=' + k : '';
+ const code = v => '<div style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;background:var(--layer);padding:8px;border-radius:8px">'+esc(v)+'</code><button type="button" class="btn ghost sm" data-copy="'+esc(v)+'">Copy</button></div>';
+ openSheet({title: 'Payment alerts', submit: 'Done', body:
+  '<p class="note">When you pay by bank QR, your phone sends the amount here. Rumah then shows it under "Payments to log" and sends you a notification, so you just pick the category. Only you see your payments.</p>' +
+  (k ? '<b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
+   '<details class="who"><summary>Android: MacroDroid (free)</summary><ol style="padding-left:18px;margin:6px 0">' +
+   '<li>Install MacroDroid from Play Store. Add macro.</li><li><b>Trigger</b>: Notification → Notification received → pick your bank apps (MAE, CIMB OCTO, RHB, Bank Islam, TNG…) → Text contains <b>RM</b>.</li>' +
+   '<li><b>Action</b>: Web interactions → HTTP request. Method <b>GET</b>, URL below. Under Query parameters add <b>t</b> = <code>[notification_title] [notification]</code> (use the … button to insert them).</li>' +
+   '<li>Save. Allow MacroDroid notification access when asked.</li></ol>' + code(url + '&src=Android') + '</details>' +
+   '<details class="who"><summary>iPhone: Shortcuts</summary><p class="note" style="margin:6px 0">iPhone does not let apps read bank notifications, so this asks you for the amount right after you close your bank app.</p><ol style="padding-left:18px;margin:6px 0">' +
+   '<li>Shortcuts → Automation → + → <b>App</b> → choose your bank app → <b>Is Closed</b> → <b>Run Immediately</b>.</li>' +
+   '<li>Add <b>Ask for Input</b>: Number, prompt "Paid how much? (blank to skip)".</li><li>Add <b>If</b> Provided Input <b>has any value</b>.</li>' +
+   '<li>Inside it add <b>Get Contents of URL</b> with the link below, and tap at the end to insert <b>Provided Input</b> after <code>amt=</code>.</li></ol>' + code(url + '&src=iPhone&amt=') +
+   '<p class="note">Apple Pay cards: use the <b>Transaction</b> automation instead and put Amount and Merchant in the link as <code>&amt=</code> and <code>&to=</code>.</p></details>'
+  : '<button type="button" class="btn" id="newPayKey" style="width:100%">Turn on payment alerts</button>'),
+  onSubmit: () => {} });
+ const nb = $('#newPayKey'); if (nb) nb.onclick = async () => { await makePayKey(); closeSheet(); setTimeout(payAlertsForm, 60); toast('Your payment link is ready'); };
+ document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied'), () => toast('Could not copy. Press and hold to select it.')); }); }
 /* ---------- grocery prices ---------- */
 // Each item keeps buys [{d, price, n, unit, shop, by}]: what was paid in total for n units. Used for price ranges and estimates.
 const med = a => { const v = a.slice().sort((x, y) => x - y), m = v.length >> 1; return v.length ? (v.length % 2 ? v[m] : (v[m-1] + v[m]) / 2) : 0; };
@@ -1149,7 +1188,7 @@ function badgeCount(){ const t = today(), id = meId(); if (!id) return 0; const 
  const ch = S.chores.filter(c => choreOpen(c) && (c.due||t) <= t && c.who === id).length;
  if (kidMode()) return ch;
  const bl = activeBills(k).filter(b => !(b.paid && b.paid[k]) && diff(billDue(b, k)) <= 0 && (fromPot(b) || fromMe(b))).length;
- return ch + toCheck().length + bl; }
+ return ch + toCheck().length + bl + INBOX.length; }
 function setBadge(){ try { const n = badgeCount(); if (n === setBadge.last) return; setBadge.last = n; if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch(e) {} }
 function render(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); purgeBin(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
@@ -1182,7 +1221,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-wish],[data-edit-house],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan],a[data-chore-seg]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({payalerts: payAlertsForm, kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: settingsForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -1253,6 +1292,8 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.dep) return depositForm(byId('goals', d.dep));
  if (d.paid) { const b = byId('bills', d.paid); const p = {...(b.paid||{})}; if (p[d.k]) delete p[d.k]; else p[d.k] = today(); billToGoal(b, d.k, !!p[d.k]); const gg = b.goalId && byId('goals', b.goalId); return api.upd('bills', b.id, {paid: p}).then(() => { if (p[d.k]) toast(b.name + ' paid' + (gg ? ', ' + rm2(b.amt) + ' added to ' + gg.name : ''), (b.rcpt||{})[d.k] ? {} : {action: {label: 'Add receipt', fn: () => billForm(byId('bills', b.id), d.k)}}); }); }
  if (d.bought) return boughtForm(byId('groceries', d.bought));
+ if (d.loginbox) { const x = INBOX.find(i => i.id === d.loginbox); if (x) logInbox(x); return; }
+ if (d.skipinbox) { const x = INBOX.find(i => i.id === d.skipinbox); inboxDel(d.skipinbox); if (x && !fs) return; return toast('Ignored'); }
  if (d.need) return api.upd('groceries', d.need, {st:'need'});
  if (d.who) { ui.who = d.who; return render(); }
  if (d.year) { ui.year = +d.year; return render(); }
@@ -1312,7 +1353,7 @@ function signOut(){ if (auth) FB.signOut(auth); }
 /* ---------- boot ---------- */
 ui.month = ym(today()); ui.calMonth = ui.month; route();
 (async () => {
- if (DEMO) { mode = 'local'; COLS.forEach(c => { mem[c] = lsLoad(c); S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); }); try { myMoney = JSON.parse(localStorage.getItem('rumah-demo:mymoney') || '{}'); } catch(e) {} render(); if (window.RUMAH_DEMO && !S.members.length) loadExamples(); return; }
+ if (DEMO) { mode = 'local'; COLS.forEach(c => { mem[c] = lsLoad(c); S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); }); try { myMoney = JSON.parse(localStorage.getItem('rumah-demo:mymoney') || '{}'); INBOX = JSON.parse(localStorage.getItem('rumah-demo:inbox') || '[]'); } catch(e) {} render(); if (window.RUMAH_DEMO && !S.members.length) loadExamples(); return; }
  if (!firebaseConfig.apiKey || /PASTE/.test(firebaseConfig.apiKey)) { mode = 'config'; return render(); }
  const V = 'https://www.gstatic.com/firebasejs/10.14.1/';
  try { const [a, au, st] = await Promise.all([import(V + 'firebase-app.js'), import(V + 'firebase-auth.js'), import(V + 'firebase-firestore.js')]); FB = {...a, ...au, ...st}; }
@@ -1329,7 +1370,8 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
   myMoney = {}; PRIV.forEach(c => { SS[c] = []; SPv[c] = []; });
   const denied = e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); };
   unsubs = [...PRIV.map(c => FB.onSnapshot(PC(c), s => { SPv[c] = s.docs.map(x => ({id: x.id, ...x.data()})); merge(c); render(); }, e => console.warn('private', c, e.code))),
-   FB.onSnapshot(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), s => { myMoney = s.data() || {}; render(); }, e => console.warn('money', e.code))];
+   FB.onSnapshot(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), s => { myMoney = s.data() || {}; render(); }, e => console.warn('money', e.code)),
+   FB.onSnapshot(PC('inbox'), s => { INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); render(); }, e => console.warn('inbox', e.code))];
   unsubs.push(...COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { const rows = s.docs.map(x => ({id: x.id, ...x.data()})); if (PRIV.includes(c)) { SS[c] = rows; merge(c); } else S[c] = rows; if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
    denied)));
  });
