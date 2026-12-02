@@ -72,7 +72,7 @@ exports.noteAdded = functions
 // GET or POST .../payIn?k=<key>&t=<notification text>  (or amt=12.50&to=Shop).
 // The key maps to one person in households/<h>/paykeys/<key>; the payment lands in that person's
 // private inbox (people/<email>/inbox) and their phones get a "log it?" push.
-const PAID = /\b(?:paid|payment|spent|purchase|debited|deducted|charged|transaction|successful(?:ly)? paid|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
+const PAID = /\b(?:paid|payment|sent|spent|purchase|debited|deducted|charged|transaction|successful(?:ly)? paid|pembayaran|bayaran|dibayar|transfer(?:red)?|pindahan|DuitNow)\b/i;
 const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
 function parsePay(t) {
   const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
