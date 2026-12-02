@@ -1007,6 +1007,10 @@ function tolongForm(to, mode){ const others = S.members.filter(m => m.id !== meI
 // Bank/e-wallet payments sent in by a phone automation (see functions/index.js payIn) wait here, private to me, until logged or ignored.
 let INBOX = [], inboxSeen = false;
 const PAY_URL = 'https://asia-southeast1-snagwise.cloudfunctions.net/payIn';
+const APK_URL = 'https://github.com/akiffwork/household/releases/latest/download/Rumah.apk';
+// Opened inside the Android app (Trusted Web Activity): the start link carries ?app=android, remembered on this phone.
+try { if (/[?&]app=android/.test(location.search) || document.referrer.startsWith('android-app://com.akiffwork.rumah')) localStorage.setItem('rumah:inApp', '1'); } catch(e) {}
+const inApp = () => { try { return localStorage.getItem('rumah:inApp') === '1'; } catch(e) { return false; } };
 function inboxDel(id){ INBOX = INBOX.filter(x => x.id !== id); if (fs) guard(FB.deleteDoc(DP('inbox', id))); else { try { localStorage.setItem('rumah-demo:inbox', JSON.stringify(INBOX)); } catch(e) {} } render(); }
 const CAT_HINTS = [[/lotus|tesco|mydin|aeon|giant|econsave|speedmart|99 ?speed|jaya grocer|village grocer|nsk|kk ?mart|runcit|pasar|mart\b|grocer|borong/i, /grocer|dapur|barang/i],
  [/petronas|shell|petron|caltex|bhp|five|touch ?n ?go|tng|plus|toll|parking|park/i, /petrol|minyak|toll|transport|kereta/i],
@@ -1029,8 +1033,9 @@ function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member u
   '<p class="note">When you pay by bank QR, your phone sends the amount here. Rumah then shows it under "Payments to log" and sends you a notification, so you just pick the category. Only you see your payments.</p>' +
   (k ? '<div class="banner" id="payLast" style="font-size:13px">Checking the last alert…</div>' +
    '<div class="row" style="border:0"><div class="main"><div class="t">Notifications on this phone</div><div class="m">'+(!('Notification' in window) ? 'Not supported here. On iPhone, open Rumah from the Home Screen icon.' : Notification.permission === 'granted' ? (pushDone ? 'On, and this phone is registered.' : 'Allowed, registering this phone…') : Notification.permission === 'denied' ? 'Blocked. Allow notifications for Rumah in your phone settings.' : 'Not turned on yet.')+'</div></div>'+('Notification' in window && Notification.permission === 'default' ? '<button type="button" class="btn sm" data-act="notify">Turn on</button>' : '<button type="button" class="btn ghost sm" id="payTest">Test</button>')+'</div>' +
+   (inApp() ? '<a class="btn" style="width:100%;text-decoration:none;text-align:center;margin:4px 0 6px" href="intent://link?k='+encodeURIComponent(k)+'&u='+encodeURIComponent(PAY_URL)+'#Intent;scheme=rumahpay;package=com.akiffwork.rumah;end">Connect this app</a><p class="note">The Rumah app reads your bank notifications itself. No MacroDroid needed. Tap Connect, then allow notification access.</p>' : /Android/i.test(navigator.userAgent) ? '<div class="banner" style="font-size:13px"><b>Easiest on Android:</b> install the Rumah app. It reads bank notifications by itself, no MacroDroid. <a class="link" href="'+APK_URL+'">Download Rumah.apk</a>, open it, then come back here inside the app and tap Connect.</div>' : '') +
    '<b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
-   '<details class="who"><summary>Android: MacroDroid (free)</summary><ol style="padding-left:18px;margin:6px 0">' +
+   '<details class="who"><summary>'+(inApp() ? 'Or use MacroDroid instead' : 'Android: MacroDroid (free)')+'</summary><ol style="padding-left:18px;margin:6px 0">' +
    '<li>Install MacroDroid from Play Store. Add macro.</li><li><b>Trigger</b>: Notification → Notification received → pick your bank apps (MAE, CIMB OCTO, RHB, Bank Islam, TNG…) → Text contains <b>RM</b>.</li>' +
    '<li><b>Action</b>: Web interactions → HTTP request. Method <b>GET</b>, URL below. Under Query parameters add <b>t</b> = <code>[notification_title] [notification]</code> (use the … button to insert them).</li>' +
    '<li>Save. Allow MacroDroid notification access when asked.</li></ol>' + code(url + '&src=Android') + '</details>' +

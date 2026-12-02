@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+def vc = (System.getenv('VERSION_CODE') ?: '1') as int
+def keyPass = System.getenv('KEY_PASS')
+
+android {
+    namespace 'com.akiffwork.rumah'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.akiffwork.rumah'
+        minSdk 24
+        targetSdk 34
+        versionCode vc
+        versionName '1.' + vc
+    }
+    signingConfigs {
+        release {
+            if (keyPass) {
+                storeFile file('../rumah.p12')
+                storeType 'pkcs12'
+                storePassword keyPass
+                keyAlias 'rumah'
+                keyPassword keyPass
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keyPass) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

@@ -1,0 +1,55 @@
+name: Build Android app
+# Builds Rumah.apk (the web app full screen + bank-notification auto-log) and publishes it as a GitHub release.
+# Needs one secret, APK_KEY_PASS: a long password you choose. The first run makes the signing key with it
+# and saves it (password-protected) as android/rumah.p12. Never change the password or delete that file,
+# or phones can't install updates over the old app.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+permissions:
+  contents: write
+concurrency: android
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEY_PASS: ${{ secrets.APK_KEY_PASS }}
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Make the signing key (first run only)
+        if: env.KEY_PASS != '' && hashFiles('android/rumah.p12') == ''
+        run: |
+          keytool -genkeypair -keystore android/rumah.p12 -storetype PKCS12 -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
+            -alias rumah -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Rumah, O=Rumah, C=MY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/rumah.p12
+          git commit -m "Android signing key (protected by the APK_KEY_PASS secret)"
+          git pull --rebase && git push
+      - name: Build
+        working-directory: android
+        run: |
+          if [ -n "$KEY_PASS" ]; then gradle assembleRelease --no-daemon -q; else gradle assembleDebug --no-daemon -q; fi
+          mkdir -p ../out
+          cp $(ls app/build/outputs/apk/*/*.apk | head -1) ../out/Rumah.apk
+      - name: Key fingerprint (for assetlinks.json)
+        if: env.KEY_PASS != ''
+        run: keytool -list -v -keystore android/rumah.p12 -storepass "$KEY_PASS" | grep -m1 SHA256
+      - uses: actions/upload-artifact@v4
+        with: { name: Rumah-apk, path: out/Rumah.apk }
+      - name: Publish release
+        if: env.KEY_PASS != ''
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create "android-${VERSION_CODE}" out/Rumah.apk --title "Rumah Android app 1.${VERSION_CODE}" \
+            --notes "Install on Android: download Rumah.apk, open it, allow installing from this source." --latest
+      - name: No signing password yet
+        if: env.KEY_PASS == ''
+        run: echo "::warning::Built a test (debug) APK only. Add the APK_KEY_PASS secret to make the real signed app and a release."

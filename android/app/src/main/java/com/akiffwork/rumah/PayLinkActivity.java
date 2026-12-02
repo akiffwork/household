@@ -1,0 +1,139 @@
+package com.akiffwork.rumah;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** Auto-log setup: link this phone (from Rumah's Auto-log screen), allow notification access, send a test. */
+public class PayLinkActivity extends Activity {
+    private LinearLayout box;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        take(getIntent());
+        ScrollView sv = new ScrollView(this);
+        box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(22);
+        box.setPadding(p, dp(28), p, p);
+        sv.addView(box);
+        setContentView(sv);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) { super.onNewIntent(i); take(i); }
+
+    @Override
+    protected void onResume() { super.onResume(); draw(); }
+
+    private void take(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u == null) return;
+        String k = u.getQueryParameter("k"), base = u.getQueryParameter("u");
+        if (k != null && !k.isEmpty() && base != null && base.startsWith("https://")) Pay.link(this, k, base);
+    }
+
+    private boolean allowed() {
+        String on = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        return on != null && on.contains(new ComponentName(this, PayListener.class).flattenToString());
+    }
+
+    private void draw() {
+        box.removeAllViews();
+        text("Auto-log payments", 26, true, getColor(R.color.ink));
+        text("When you pay with MAE, TNG, CIMB, RHB or any bank app, Rumah catches the payment notification and puts it under \"Payments to log\". You only pick the category. Chats and other notifications are ignored.", 16, false, getColor(R.color.muted));
+        boolean linked = Pay.linked(this), ok = allowed();
+        step("1", "Linked to your Rumah", linked ? "Done." : "Open Rumah, then Money, Spending, Auto-log, and tap \"Connect this app\".", linked);
+        step("2", "Notification access", ok ? "Allowed." : "Tap the button, find Rumah auto-log and switch it on.", ok);
+        if (!ok) {
+            button("Allow notification access", true, v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+            if (Build.VERSION.SDK_INT >= 33) {
+                text("If Android says \"Restricted setting\": tap the button below, then the ⋮ menu at the top, then \"Allow restricted settings\". Come back and try again.", 14, false, getColor(R.color.muted));
+                button("Open app info", false, v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+            }
+        }
+        if (linked) {
+            String last = Pay.prefs(this).getString("last", "");
+            long at = Pay.prefs(this).getLong("lastAt", 0);
+            if (!last.isEmpty()) text("Last sent " + DateUtils.getRelativeTimeSpanString(at) + ": " + last, 14, false, getColor(R.color.muted));
+            button("Send a test payment", ok, v -> {
+                v.setEnabled(false);
+                new Thread(() -> {
+                    String r = Pay.send(getApplicationContext(), "amt=1&to=" + Pay.enc("Test payment"));
+                    runOnUiThread(() -> { v.setEnabled(true); draw(); android.widget.Toast.makeText(this, "ok".equals(r) ? "Sent. Check Payments to log in Rumah." : "Rumah said: " + r, android.widget.Toast.LENGTH_LONG).show(); });
+                }).start();
+            });
+        }
+        button("Back to Rumah", false, v -> {
+            Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (i != null) startActivity(i);
+            finish();
+        });
+    }
+
+    private void step(String n, String title, String sub, boolean done) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(18), 0, 0);
+        TextView dot = new TextView(this);
+        dot.setText(done ? "✓" : n);
+        dot.setGravity(Gravity.CENTER);
+        dot.setTextColor(done ? Color.WHITE : getColor(R.color.brand));
+        dot.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(done ? 0xFF6F9572 : Color.TRANSPARENT);
+        g.setStroke(dp(2), done ? 0xFF6F9572 : getColor(R.color.brand));
+        dot.setBackground(g);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), 0, 0, 0);
+        TextView t = new TextView(this); t.setText(title); t.setTextSize(17); t.setTypeface(Typeface.DEFAULT_BOLD); t.setTextColor(getColor(R.color.ink));
+        TextView s = new TextView(this); s.setText(sub); s.setTextSize(15); s.setTextColor(getColor(R.color.muted));
+        col.addView(t); col.addView(s);
+        row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(row);
+    }
+
+    private void text(String s, int size, boolean bold, int color) {
+        TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(size); t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, dp(10), 0, 0);
+        t.setLineSpacing(0, 1.2f);
+        box.addView(t);
+    }
+
+    private void button(String label, boolean main, View.OnClickListener on) {
+        Button b = new Button(this);
+        b.setText(label); b.setAllCaps(false); b.setTextSize(16);
+        b.setTextColor(main ? Color.WHITE : getColor(R.color.ink));
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(26));
+        g.setColor(main ? getColor(R.color.brand) : Color.WHITE);
+        if (!main) g.setStroke(dp(1), 0xFFEADCCD);
+        b.setBackground(g);
+        b.setOnClickListener(on);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        lp.topMargin = dp(14);
+        box.addView(b, lp);
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}
