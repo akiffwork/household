@@ -82,7 +82,7 @@ details summary{cursor:pointer;font-weight:700;padding:6px 0}
 .note{font-size:13px;color:var(--muted);margin:6px 0 0}
 .banner{background:var(--mangoSoft);border-radius:14px;padding:10px 14px;font-size:14px;margin-bottom:14px}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);z-index:20}
-nav.tabs .wrap{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
+nav.tabs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
 nav.tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font-size:12px;white-space:nowrap;font-weight:600;color:var(--muted);text-decoration:none}
 nav.tabs a svg{width:24px;height:24px}
 nav.tabs a.on{color:var(--pandan)}
@@ -274,17 +274,7 @@ label.mini{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight
 label.mini[hidden]{display:none}
 label.mini input{font-size:15px}
 .thumb.sm{width:40px;height:40px;border-radius:10px}
-nav.tabs .morebtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer;white-space:nowrap}
-nav.tabs .morebtn svg{width:24px;height:24px}
-nav.tabs .morebtn.on{color:var(--pandan)}
-nav.tabs .morebtn.on svg,nav.tabs .morebtn[aria-expanded=true] svg{background:color-mix(in srgb,var(--pandan) 16%,transparent);border-radius:999px;padding:3px 14px;width:52px;height:30px;margin:-3px 0}
-.morepop{position:absolute;right:10px;bottom:calc(100% + 10px);display:flex;gap:4px;padding:8px;background:var(--card);border-radius:20px;box-shadow:0 3px 0 var(--layer),0 12px 30px -8px var(--shade);animation:morein .16s ease-out}
-.morepop[hidden]{display:none}
-.morepop a{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:72px;padding:10px 8px;border-radius:14px;font-size:12px;font-weight:600;color:var(--ink);text-decoration:none}
-.morepop a svg{width:24px;height:24px}
-.morepop a.on{background:color-mix(in srgb,var(--pandan) 16%,transparent);color:var(--pandan)}
 @keyframes morein{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
-.moreopen .fab{opacity:0;pointer-events:none;transition:opacity .12s}
 .seg[style*="--n:4"] button{font-size:12px;letter-spacing:-.01em}
 .seg .sm{display:none}@media (max-width:380px){.seg .lg{display:none}.seg .sm{display:block}}
 .ask{background:var(--card);border-radius:18px;padding:14px 16px;margin-bottom:14px;border:2px dashed color-mix(in srgb,var(--pandan) 45%,transparent);display:flex;flex-direction:column;gap:6px}
@@ -298,7 +288,7 @@ label.lockcb{margin-top:10px}
 fieldset[disabled] input,fieldset[disabled] select,fieldset[disabled] textarea{opacity:.75}
 .kidonly{display:none!important}
 body.kid nav.tabs .kidonly{display:flex!important}
-body.kid nav.tabs a[data-t=money],body.kid nav.tabs a[data-t=plan],body.kid #moreBtn,body.kid #morePop{display:none!important}
+body.kid nav.tabs a[data-t=money],body.kid nav.tabs a[data-t=plan],body.kid nav.tabs a.x{display:none!important}
 body.kid nav.tabs .wrap{grid-template-columns:repeat(3,minmax(0,1fr))}
 body.kid .chips:has([data-who]){display:none}
 .row.wish{align-items:flex-start}
@@ -312,3 +302,12 @@ body.kid .chips:has([data-who]){display:none}
 .subhead{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:12px 0 2px}
 .tabung{margin-top:6px}.tabung .m{font-size:12px}.tabung .bar{margin-top:3px}
 .btn.sm{padding:6px 12px;font-size:13px;min-height:0}
+
+/* header: household name opens Household, avatar opens Me */
+.hbtn{background:none;border:0;padding:0;color:inherit;font-family:inherit;cursor:pointer;display:flex;align-items:center;gap:4px;text-align:left;min-width:0}
+.hbtn svg{width:18px;height:18px;opacity:.75;flex:none}
+.meb{width:40px;padding:0;display:grid;place-items:center}
+.meb .av{width:32px;height:32px;font-size:14px;box-shadow:0 0 0 2px rgba(255,255,255,.6)}
+.meb svg{width:22px;height:22px}
+.seg[style*="--n:5"] button{font-size:11.5px;letter-spacing:-.01em}
+@media (max-width:380px){.seg[style*="--n:5"] .lg{display:none}.seg[style*="--n:5"] .sm{display:block}}
