@@ -93,12 +93,15 @@ exports.payIn = functions
     if (!ks.exists) return res.status(403).send('unknown key');
     const { email, member } = ks.data();
     const t = String(q.t || '').slice(0, 400);
+    // Remember the last call so the app can show what arrived and what happened to it.
+    const note = (r) => ks.ref.update({ last: { at: new Date().toISOString(), res: r, t: t.slice(0, 160), amt: String(q.amt || '').slice(0, 20) } }).catch(() => {});
     // With "any app" selected on the phone, promos also mention RM, so a notification must read like a payment.
-    if (t && !PAID.test(t)) return res.status(200).send(GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment');
+    if (t && !PAID.test(t)) { const r = GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment'; await note(r); return res.status(200).send(r); }
     const p = parsePay(t);
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
     const to = String(q.to || '').slice(0, 80).trim() || p.to;
-    if (!amt || amt <= 0 || amt > 100000) return res.status(200).send('ignored: no amount');
+    if (!amt || amt <= 0 || amt > 100000) { await note('ignored: no amount'); return res.status(200).send('ignored: no amount'); }
+    await note('saved RM ' + amt.toFixed(2) + (to ? ' at ' + to : ''));
     const ref = await db.collection(`${base}/people/${email}/inbox`).add({ amt, to, t, src: String(q.src || '').slice(0, 30), at: new Date().toISOString() });
     const tokSnap = await db.collection(`${base}/tokens`).where('member', '==', member).get();
     if (!tokSnap.empty) {

@@ -998,7 +998,7 @@ function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member u
  const code = v => '<div style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><code style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;background:var(--layer);padding:8px;border-radius:8px">'+esc(v)+'</code><button type="button" class="btn ghost sm" data-copy="'+esc(v)+'">Copy</button></div>';
  openSheet({title: 'Payment alerts', submit: 'Done', body:
   '<p class="note">When you pay by bank QR, your phone sends the amount here. Rumah then shows it under "Payments to log" and sends you a notification, so you just pick the category. Only you see your payments.</p>' +
-  (k ? '<b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
+  (k ? '<div class="banner" id="payLast" style="font-size:13px">Checking the last alert…</div><b>Your private link</b>' + code(url) + '<p class="note">Anyone with this link can add payments to your list, so keep it to yourself. <button type="button" class="link" id="newPayKey">Make a new link</button></p>' +
    '<details class="who"><summary>Android: MacroDroid (free)</summary><ol style="padding-left:18px;margin:6px 0">' +
    '<li>Install MacroDroid from Play Store. Add macro.</li><li><b>Trigger</b>: Notification → Notification received → pick your bank apps (MAE, CIMB OCTO, RHB, Bank Islam, TNG…) → Text contains <b>RM</b>.</li>' +
    '<li><b>Action</b>: Web interactions → HTTP request. Method <b>GET</b>, URL below. Under Query parameters add <b>t</b> = <code>[notification_title] [notification]</code> (use the … button to insert them).</li>' +
@@ -1010,6 +1010,8 @@ function payAlertsForm(){ if (!meId()) return toast('Link yourself to a member u
    '<p class="note">Apple Pay cards: use the <b>Transaction</b> automation instead and put Amount and Merchant in the link as <code>&amt=</code> and <code>&to=</code>.</p></details>'
   : '<button type="button" class="btn" id="newPayKey" style="width:100%">Turn on payment alerts</button>'),
   onSubmit: () => {} });
+ const pl = $('#payLast'); if (pl) { const show = l => { pl.innerHTML = l && l.at ? 'Last alert '+esc(ago(l.at))+': <b>'+esc(l.res)+'</b>'+(l.t ? '<br><span class="m">“'+esc(l.t)+'”</span>' : '') : 'No alert has arrived yet. Make a small payment, or open your link with &amt=1&to=Test added.'; };
+  if (fs) FB.getDoc(D('paykeys', k)).then(s => show((s.data()||{}).last)).catch(() => { pl.textContent = 'Could not check the last alert.'; }); else show(null); }
  const nb = $('#newPayKey'); if (nb) nb.onclick = async () => { await makePayKey(); closeSheet(); setTimeout(payAlertsForm, 60); toast('Your payment link is ready'); };
  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied'), () => toast('Could not copy. Press and hold to select it.')); }); }
 /* ---------- grocery prices ---------- */
