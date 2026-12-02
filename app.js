@@ -280,9 +280,11 @@ function depositForm(g){ openSheet({title:'Add to ' + g.name, submit:'Add', body
 
 function groceryForm(x){ openSheet({title:'Edit item', submit:'Save', body:
  field('Item', inp('name', x.name, 'required')) + '<div class="two"><div>'+field('How much', inp('qty', x.qty, 'placeholder="e.g. 2 pack, 10kg"'))+'</div><div>'+field('Aisle', '<select name="aisle">'+AISLES.map(a => opt(a,a,x.aisle)).join('')+'</select>')+'</div></div>' +
- field('Status', '<select name="st">'+opt('need','Need to buy',x.st)+opt('low','Running low',x.st)+opt('ok','Have at home',x.st)+'</select>'),
+ field('Status', '<select name="st">'+opt('need','Need to buy',x.st)+opt('low','Running low',x.st)+opt('ok','Have at home',x.st)+'</select>') +
+ ((x.buys || []).length ? '<details class="who" open><summary>Price history ('+x.buys.length+')</summary>'+x.buys.slice().reverse().map((b, i) => '<div class="fl" style="display:flex;justify-content:space-between;gap:10px;padding:4px 0"><span>'+esc(dShort(b.d))+(b.shop ? ' · '+esc(b.shop) : '')+(b.n ? ' · '+b.n+' '+esc(b.unit||'') : '')+'</span><b>'+rmE(b.price)+' <button type="button" class="link" data-delbuy="'+(x.buys.length - 1 - i)+'" aria-label="Remove this price">✕</button></b></div>').join('')+'</details>' : ''),
  onDelete: () => { const prev = strip(x); api.del('groceries', x.id); toast('Removed', () => api.set('groceries', x.id, prev)); },
- onSubmit: f => { const name = f.name.value.trim(); if (!name) return false; api.upd('groceries', x.id, {name, qty: f.qty.value.trim(), aisle: f.aisle.value, st: f.st.value}); } }); }
+ onSubmit: f => { const name = f.name.value.trim(); if (!name) return false; api.upd('groceries', x.id, {name, qty: f.qty.value.trim(), aisle: f.aisle.value, st: f.st.value}); } });
+ document.querySelectorAll('[data-delbuy]').forEach(b => b.onclick = () => { const i = +b.dataset.delbuy, nb = (x.buys || []).filter((_, j) => j !== i); api.upd('groceries', x.id, {buys: nb}); x = {...x, buys: nb}; b.closest('.fl').remove(); }); }
 
 /* ---------- receipt files: shrunk on the phone, stored in Firestore in chunks (works offline) ---------- */
 const CH = 700000, MAXB = 4500000;
@@ -971,13 +973,38 @@ function vMoney(){ const k = ui.month; let h = segBar([['budget','Budget'],['bil
  }
  return h; }
 
+/* ---------- grocery prices ---------- */
+// Each item keeps buys [{d, price, n, unit, shop, by}]: what was paid in total for n units. Used for price ranges and estimates.
+const med = a => { const v = a.slice().sort((x, y) => x - y), m = v.length >> 1; return v.length ? (v.length % 2 ? v[m] : (v[m-1] + v[m]) / 2) : 0; };
+const parseQty = q => { const m = String(q || '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-zA-Z]+)?/); return m ? {n: Number(m[1].replace(',', '.')), unit: (m[2] || '').toLowerCase()} : null; };
+function priceInfo(g){ const b = (g.buys || []).filter(x => x.price > 0).slice(-12); if (!b.length) return null;
+ const tot = b.map(x => x.price), unit = b.filter(x => x.n > 0).map(x => ({u: x.price / x.n, unit: (x.unit || '').toLowerCase()}));
+ const last = b[b.length - 1], q = parseQty(g.qty); let est = med(tot);
+ if (q && q.n) { const same = unit.filter(x => x.unit === q.unit); if (same.length) est = med(same.map(x => x.u)) * q.n; }
+ const shops = {}; b.forEach(x => { if (x.shop && x.n > 0) (shops[x.shop] = shops[x.shop] || []).push(x.price / x.n); });
+ const best = Object.entries(shops).map(([k, v]) => [k, med(v)]).sort((a, c) => a[1] - c[1])[0];
+ return {est, lo: Math.min(...tot), hi: Math.max(...tot), last, count: b.length, best: Object.keys(shops).length > 1 ? best[0] : ''}; }
+const rmE = v => 'RM ' + (v >= 100 ? Math.round(v).toLocaleString('en-MY') : v.toFixed(2).replace(/\.00$/, ''));
+function boughtForm(g){ const pi = priceInfo(g), last = (g.buys || []).slice(-1)[0] || {}, q = parseQty(g.qty) || {};
+ openSheet({title: 'Bought ' + g.name, submit: 'Save', body:
+  (pi ? '<p class="note">Usually '+rmE(pi.lo)+(pi.hi > pi.lo ? ' to '+rmE(pi.hi) : '')+'. Last time '+rmE(pi.last.price)+(pi.last.n ? ' for '+pi.last.n+' '+esc(pi.last.unit||'') : '')+(pi.last.shop ? ' at '+esc(pi.last.shop) : '')+'.</p>' : '<p class="note">Add what you paid. After a few buys the app shows the usual price and estimates your list.</p>') +
+  '<div class="two"><div>'+field('Paid (RM, total)', inp('price', '', 'inputmode="decimal" placeholder="'+(pi ? pi.est.toFixed(2) : '0.00')+'" autofocus'))+'</div><div>'+field('Shop (optional)', inp('shop', last.shop || '', 'placeholder="e.g. Lotus\'s, Mydin" list="shopList" autocomplete="off"'))+'</div></div>' +
+  '<datalist id="shopList">'+[...new Set(S.groceries.flatMap(x => (x.buys || []).map(b => b.shop)).filter(Boolean))].map(v => '<option value="'+esc(v)+'">').join('')+'</datalist>' +
+  '<div class="two"><div>'+field('Amount', inp('n', q.n || last.n || '', 'inputmode="decimal" placeholder="e.g. 2"'))+'</div><div>'+field('Unit', inp('unit', q.unit || last.unit || '', 'placeholder="e.g. kg, pack, biji, L"'))+'</div></div>' +
+  '<button type="button" class="btn ghost" id="skipPrice" style="width:100%;margin-top:6px">Bought, skip the price</button>',
+  onSubmit: f => { const price = num(f.price.value); const prev = strip(g); const d = {st: 'ok'}; if (price) d.buys = [...(g.buys || []), {d: today(), price, n: num(f.n.value), unit: f.unit.value.trim().toLowerCase(), shop: f.shop.value.trim(), by: meId() || ''}].slice(-40);
+   api.upd('groceries', g.id, d); toast('Bought ' + g.name + (price ? ', ' + rmE(price) + ' saved' : ''), () => api.set('groceries', g.id, prev)); } });
+ $('#skipPrice').onclick = () => { const prev = strip(g); closeSheet(); api.upd('groceries', g.id, {st: 'ok'}); toast('Bought ' + g.name, () => api.set('groceries', g.id, prev)); }; }
 function vGroceries(){ const need = S.groceries.filter(g => g.st !== 'ok'), have = S.groceries.filter(g => g.st === 'ok');
  let h = '<form class="qa" id="gAdd"><input id="gName" placeholder="Add an item, e.g. telur" autocomplete="off" aria-label="Item"><select id="gAisle" aria-label="Aisle">'+AISLES.map(a => opt(a,a,ui.aisle||'Other')).join('')+'</select><button class="btn">Add</button></form>';
- h += '<div class="card"><h3>To buy <span style="display:flex;gap:14px"><span class="m">'+need.length+'</span>'+(need.length ? '<button class="link" data-act="copylist">Copy list</button>' : '')+'</span></h3>';
+ const ests = need.map(priceInfo).filter(Boolean), estT = sum(ests, x => x.est);
+ h += '<div class="card"><h3>To buy <span style="display:flex;gap:14px"><span class="m">'+need.length+(ests.length ? ' · about '+rmE(estT)+(ests.length < need.length ? ' for '+ests.length+' priced' : '') : '')+'</span>'+(need.length ? '<button class="link" data-act="copylist">Copy list</button>' : '')+'</span></h3>';
  if (!need.length) h += '<div class="m" style="color:var(--muted)">All stocked up. Add items above, or tap anything under "At home" when it runs out.</div>';
- AISLES.forEach(a => { const it = need.filter(g => (g.aisle||'Other') === a); if (!it.length) return; h += '<div class="m" style="color:var(--muted);font-weight:700;margin-top:10px">'+esc(a)+'</div>' + it.map(g => '<div class="row"><button class="chk" data-bought="'+esc(g.id)+'" aria-label="Bought">'+CHECK+'</button><div class="main" data-edit-g="'+esc(g.id)+'"><div class="t">'+esc(g.name)+'</div>'+(g.qty ? '<div class="m">'+esc(g.qty)+'</div>' : '')+'</div>'+(g.st === 'low' ? '<span class="tag soon">Running low</span>' : '')+'</div>').join(''); });
+ AISLES.forEach(a => { const it = need.filter(g => (g.aisle||'Other') === a); if (!it.length) return; h += '<div class="m" style="color:var(--muted);font-weight:700;margin-top:10px">'+esc(a)+'</div>' + it.map(g => { const pi = priceInfo(g); return '<div class="row"><button class="chk" data-bought="'+esc(g.id)+'" aria-label="Bought">'+CHECK+'</button><div class="main" data-edit-g="'+esc(g.id)+'"><div class="t">'+esc(g.name)+'</div>'+(g.qty || pi ? '<div class="m">'+[g.qty ? esc(g.qty) : '', pi && pi.hi > pi.lo ? 'usually '+rmE(pi.lo)+'–'+rmE(pi.hi) : '', pi && pi.best ? 'cheapest at '+esc(pi.best) : ''].filter(Boolean).join(' · ')+'</div>' : '')+'</div><div style="text-align:right">'+(pi ? '<div class="amt">~'+rmE(pi.est)+'</div>' : '')+(g.st === 'low' ? '<span class="tag soon">Running low</span>' : '')+'</div></div>'; }).join(''); });
  h += '</div>';
  h += '<details class="card"'+(need.length ? '' : ' open')+'><summary>At home ('+have.length+')</summary><p class="note">Tap an item when it runs out to put it back on the list.</p><div style="margin-top:8px">'+have.map(g => '<button class="chip" data-need="'+esc(g.id)+'" style="margin:0 6px 8px 0">'+esc(g.name)+'</button>').join('')+'</div></details>';
+ const priced = S.groceries.filter(g => (g.buys || []).some(b => b.price > 0)).sort((a, b) => a.name.localeCompare(b.name));
+ h += '<details class="card"><summary>Price book ('+priced.length+')</summary>' + (priced.length ? '<p class="note">From what you logged when ticking items bought. Tap an item for its full history.</p>' + priced.map(g => { const pi = priceInfo(g), l = pi.last; return '<div class="row"><div class="main" data-edit-g="'+esc(g.id)+'"><div class="t">'+esc(g.name)+'</div><div class="m">'+rmE(pi.lo)+(pi.hi > pi.lo ? '–'+rmE(pi.hi) : '')+' · '+pi.count+' buy'+(pi.count === 1 ? '' : 's')+(l.n ? ' · last '+rmE(l.price)+' for '+l.n+' '+esc(l.unit||'') : '')+(pi.best ? ' · cheapest at '+esc(pi.best) : '')+'</div></div><div class="amt">'+rmE(l.price)+'</div></div>'; }).join('') : '<div class="m" style="color:var(--muted)">No prices yet. When you tick an item bought, add what you paid.</div>') + '</details>';
  return h; }
 
 function vTax(){ const years = [...new Set([new Date().getFullYear(), ...S.tax.map(r => +String(r.date).slice(0,4))])].sort((a,b) => b-a); const y = ui.year || years[0];
@@ -1225,7 +1252,7 @@ document.addEventListener('click', e => { const t = e.target.closest('button,[da
  if (d.editTax) return receiptForm(byId('tax', d.editTax));
  if (d.dep) return depositForm(byId('goals', d.dep));
  if (d.paid) { const b = byId('bills', d.paid); const p = {...(b.paid||{})}; if (p[d.k]) delete p[d.k]; else p[d.k] = today(); billToGoal(b, d.k, !!p[d.k]); const gg = b.goalId && byId('goals', b.goalId); return api.upd('bills', b.id, {paid: p}).then(() => { if (p[d.k]) toast(b.name + ' paid' + (gg ? ', ' + rm2(b.amt) + ' added to ' + gg.name : ''), (b.rcpt||{})[d.k] ? {} : {action: {label: 'Add receipt', fn: () => billForm(byId('bills', b.id), d.k)}}); }); }
- if (d.bought) { const g = byId('groceries', d.bought); api.upd('groceries', g.id, {st:'ok'}); return toast('Bought ' + g.name, () => api.upd('groceries', g.id, {st: g.st})); }
+ if (d.bought) return boughtForm(byId('groceries', d.bought));
  if (d.need) return api.upd('groceries', d.need, {st:'need'});
  if (d.who) { ui.who = d.who; return render(); }
  if (d.year) { ui.year = +d.year; return render(); }
