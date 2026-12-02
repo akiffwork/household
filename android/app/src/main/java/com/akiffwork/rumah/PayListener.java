@@ -37,6 +37,12 @@ public class PayListener extends NotificationListenerService {
             if (all.isEmpty() || !Pay.RM.matcher(all).find() || !Pay.PAID.matcher(all).find()) return;
             // Rumah's own "Log RM x at y? Tap to add it to Rumah" alert (shown by Chrome or the old installed web app).
             if (all.contains("to Rumah") || all.startsWith("Log RM")) return;
+            // Social posts and shares ("sent you a post", "shared a reel") are not payments.
+            if (Pay.SOCIAL.matcher(all).find()) return;
+            String label = pkg;
+            try { label = String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); } catch (Exception ignored) { }
+            Pay.seen(this, pkg, label);
+            if (!Pay.watched(this, pkg, label)) return;
             if (seen(pkg + "|" + all)) return;
             final String q = "t=" + Pay.enc(all.length() > 400 ? all.substring(0, 400) : all) + "&app=" + Pay.enc(pkg);
             new Thread(() -> Pay.send(getApplicationContext(), q)).start();

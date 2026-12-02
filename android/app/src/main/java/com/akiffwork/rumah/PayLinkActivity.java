@@ -79,11 +79,32 @@ public class PayLinkActivity extends Activity {
                 }).start();
             });
         }
+        apps();
         button("Back to Rumah", false, v -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (i != null) startActivity(i);
             finish();
         });
+    }
+
+    // Apps that showed money-looking notifications. Banks and e-wallets are on by default; the person can change any of them.
+    private void apps() {
+        java.util.Map<String, ?> all = Pay.prefs(this).getAll();
+        java.util.List<String> pkgs = new java.util.ArrayList<>();
+        for (String k : all.keySet()) if (k.startsWith("s:")) pkgs.add(k.substring(2));
+        text("Apps to watch", 19, true, getColor(R.color.ink));
+        if (pkgs.isEmpty()) { text("Bank and e-wallet apps (MAE, CIMB, RHB, TNG, Boost, BigPay and others) are watched by themselves. Any app that shows an RM payment will be listed here so you can switch it on or off.", 14, false, getColor(R.color.muted)); return; }
+        java.util.Collections.sort(pkgs, (a, b) -> String.valueOf(all.get("s:" + a)).compareToIgnoreCase(String.valueOf(all.get("s:" + b))));
+        text("Only switched-on apps are sent to Rumah. Banks and e-wallets start on, everything else starts off.", 14, false, getColor(R.color.muted));
+        for (String pkg : pkgs) {
+            String label = String.valueOf(all.get("s:" + pkg));
+            android.widget.Switch sw = new android.widget.Switch(this);
+            sw.setText(label); sw.setTextSize(16); sw.setTextColor(getColor(R.color.ink));
+            sw.setChecked(Pay.watched(this, pkg, label));
+            sw.setOnCheckedChangeListener((b, on) -> Pay.setWatched(this, pkg, on));
+            sw.setPadding(0, dp(10), 0, dp(10));
+            box.addView(sw);
+        }
     }
 
     private void step(String n, String title, String sub, boolean done) {

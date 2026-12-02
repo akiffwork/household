@@ -19,6 +19,20 @@ final class Pay {
     static final Pattern RM = Pattern.compile("RM\\s?[0-9][0-9,]*(\\.[0-9]{1,2})?", Pattern.CASE_INSENSITIVE);
     static final Pattern PAID = Pattern.compile("paid|payment|sent|spent|purchase|debited|deducted|charged|transaction|pembayaran|bayaran|dibayar|transfer|pindahan|duitnow", Pattern.CASE_INSENSITIVE);
     private static final String SEP = "\u001e";
+    // Apps whose name looks like a bank or e-wallet are watched by default. Anything else must be switched on by hand.
+    static final Pattern SOCIAL = Pattern.compile("sent you|sent a|shared|a post|a reel|a photo|a video|a link|a message|replied|mentioned|liked|commented", Pattern.CASE_INSENSITIVE);
+    static final Pattern FIN = Pattern.compile("bank|maybank|\\bmae\\b|m2u|cimb|octo|rhb|public ?bank|pbe|hong ?leong|hlb|connect|ambank|amonline|bsn|islam|muamalat|affin|alliance|ocbc|uob|hsbc|standard chartered|agro|rakyat|bank ?rakyat|touch ?'?n ?go|tng|ewallet|e-wallet|boost|bigpay|wise|setel|mcash|duitnow|gxbank|gx bank|aeon|ryt|kaf|al rajhi|sc mobile|citi|maybank", Pattern.CASE_INSENSITIVE);
+
+    /** Whether payment notifications from this app are sent to Rumah. */
+    static boolean watched(Context c, String pkg, String label) {
+        SharedPreferences p = prefs(c);
+        if (p.contains("w:" + pkg)) return p.getBoolean("w:" + pkg, false);
+        return FIN.matcher(label == null ? "" : label).find();
+    }
+    static void setWatched(Context c, String pkg, boolean on) { prefs(c).edit().putBoolean("w:" + pkg, on).apply(); }
+
+    /** Remembers apps that showed money-looking notifications, so the person can switch them on or off. */
+    static void seen(Context c, String pkg, String label) { prefs(c).edit().putString("s:" + pkg, label == null ? pkg : label).apply(); }
 
     private Pay() {}
 

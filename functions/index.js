@@ -101,6 +101,8 @@ exports.payIn = functions
     // With "any app" selected on the phone, promos also mention RM, so a notification must read like a payment.
     // Our own "Log RM x at y?" alert must never be logged again (the phone app reads all notifications).
     if (t && /Tap to add it to Rumah|^\s*(?:Rumah\s+)?Log RM\s?[\d.,]+ at /i.test(t)) { await note('ignored: Rumah alert'); return res.status(200).send('ignored: Rumah alert'); }
+    // Social apps: "sent you a post", "shared a reel" mention RM prices but are not payments.
+    if (t && /\b(?:sent you|sent a|shared|a post|a reel|replied|mentioned|commented)\b/i.test(t)) { await note('ignored: not a payment'); return res.status(200).send('ignored: not a payment'); }
     if (t && !PAID.test(t)) { const r = GOT.test(t) ? 'ignored: money in' : 'ignored: not a payment'; await note(r); return res.status(200).send(r); }
     const p = parsePay(t);
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
