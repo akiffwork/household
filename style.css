@@ -329,3 +329,22 @@ body.kid .chips:has([data-who]){display:none}
 .avup svg{width:22px;height:22px}
 .panel .avgrid label.avup{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;margin:3px;padding:0;text-align:center;line-height:1.1;font-size:11px;font-weight:700;color:var(--muted)}
 .panel .avgrid label.avup svg{display:block;width:22px;height:22px;flex:none}
+/* notes: polaroids, detail view, Memories */
+.note-p .nbody{cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.note-p.pol{background:#fffdf8;padding:8px 8px 8px;border-radius:3px}
+.note-p.pol::before{background:color-mix(in srgb,var(--nc) 75%,transparent)}
+.note-p .nph{width:100%;aspect-ratio:1;object-fit:cover;display:block;border-radius:2px;background:#eee}
+.note-p.pol .nt{font-size:14px;text-align:center;padding:2px 4px}
+.note-p.pol .nm{text-align:center}
+.nview{background:var(--nc);color:#3b2f28;border-radius:6px;padding:16px;box-shadow:3px 4px 0 rgba(60,40,30,.12)}
+.nview.pol{background:#fffdf8;padding:12px 12px 18px;max-width:420px;margin:0 auto;transform:rotate(-.6deg)}
+.nview img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border-radius:2px}
+.nview .nt{font-size:17px;font-weight:600;line-height:1.4;word-break:break-word;margin-top:10px}
+.nview.pol .nt{text-align:center}
+.memb{display:inline-flex;align-items:center;gap:4px}
+.memb svg{width:20px;height:20px}
+.notes.mem{grid-template-columns:repeat(2,minmax(0,1fr))}
+.nsel{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.panel .nsel label.btn{margin:0;display:inline-flex;align-items:center}
+.nsel img{width:72px;height:72px;object-fit:cover;border-radius:6px}
+.notes{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}

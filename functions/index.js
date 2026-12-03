@@ -50,7 +50,7 @@ exports.noteAdded = functions
   .firestore.document('households/{h}/notes/{id}')
   .onCreate(async (snap, ctx) => {
     const n = snap.data() || {};
-    if (n.ex || !n.text) return;
+    if (n.ex || (!n.text && !n.photo)) return;
     const db = admin.firestore();
     const base = `households/${ctx.params.h}`;
     let tokSnap;
@@ -61,7 +61,8 @@ exports.noteAdded = functions
     const fromSnap = n.from ? await db.doc(`${base}/members/${n.from}`).get() : null;
     const fromName = fromSnap && fromSnap.exists ? fromSnap.data().name : 'Someone';
     const tokens = docs.map(d => d.id);
-    const text = n.text.length > 240 ? n.text.slice(0, 240) + '…' : n.text;
+    const raw = n.text || '';
+    const text = (n.photo ? '📷 ' : '') + (raw ? (raw.length > 240 ? raw.slice(0, 240) + '…' : raw) : 'Sent you a selfie');
     const res = await admin.messaging().sendEachForMulticast({
       tokens,
       data: { title: n.title ? String(n.title).slice(0, 80) : `Note from ${fromName}`, body: text, url: n.kind === 'tolong' ? './#chores' : './#home', tag: `note-${ctx.params.id}` },
