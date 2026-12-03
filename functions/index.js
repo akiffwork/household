@@ -81,8 +81,21 @@ const PROMO = /\b(?:deals?|vouchers?|promos?|promotions?|coupons?|discounts?|off
 const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
 function parsePay(t) {
   const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
-  const to = String(t).match(/\b(?:to|at|kepada|di)\s+([A-Za-z0-9][^\n.!]{1,60}?)(?=\s+(?:on|pada|via|using|with|ref|reference|for|from|successful(?:ly)?|berjaya|has|is)\b|[.!\n]|\s*$)/i);
-  return { amt: m ? Number(m[1]) : 0, to: to ? to[1].trim() : '' };
+  return { amt: m ? Number(m[1]) : 0, to: payee(t) };
+}
+// Who was paid. Card alerts say "charged to your Debit Card on 03-12-26 at PSS GAMBANG RSA",
+// so skip "to your card/account" and prefer the shop after at/di/merchant.
+const NOTPAYEE = /^(?:your|you|my|anda|akaun|account|a\/c|ac|card|kad|debit|credit|kredit|e-?wallet|wallet|\d{1,2}[:.]\d{2}|\d{1,2}\s?(?:am|pm)|\d{1,2}[-\/]\d{1,2})/i;
+const STOP = '(?=\\s+(?:on|pada|via|using|with|ref|reference|for|from|successful(?:ly)?|berjaya|has|is|was|dated|at\\s+\\d)\\b|[.!\\n]|\\s*$)';
+function payee(t) {
+  const s = String(t);
+  const tries = [
+    new RegExp('\\b(?:merchant(?:\\s+name)?|payee|recipient|penerima|peniaga)\\s*[:\\-]\\s*([^\\n.!]{2,60}?)' + STOP, 'i'),
+    new RegExp('\\b(?:at|di)\\s+([A-Za-z0-9][^\\n.!]{1,60}?)' + STOP, 'gi'),
+    new RegExp('\\b(?:to|kepada)\\s+([A-Za-z0-9][^\\n.!]{1,60}?)' + STOP, 'gi'),
+  ];
+  for (const re of tries) for (const x of s.matchAll(re.global ? re : new RegExp(re.source, 'gi'))) { const v = x[1].trim(); if (v && !NOTPAYEE.test(v)) return v; }
+  return '';
 }
 exports.payIn = functions
   .region('asia-southeast1')
