@@ -80,7 +80,7 @@ const PAID = /\b(?:paid|payment|sent|spent|purchase|debited|deducted|charged|tra
 const PROMO = /\b(?:deals?|vouchers?|promos?|promotions?|coupons?|discounts?|offers?|flash sale|claim|redeem|grab (?:it|yours|now)|use it|shop now|limited time|free (?:gift|shipping|delivery))\b|\d+\s?% off/i;
 const GOT = /\b(?:received|receive|credited|terima|diterima|refund|cashback|masuk)\b/i;
 function parsePay(t) {
-  const m = String(t).replace(/,/g, '').match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i);
+  const c = String(t).replace(/,/g, ''), m = c.match(/(?:RM|MYR)\s?(\d+(?:\.\d{1,2})?)/i) || c.match(/(\d+(?:\.\d{1,2})?)\s?(?:MYR|RM)\b/i);
   return { amt: m ? Number(m[1]) : 0, to: payee(t) };
 }
 // Who was paid. Card alerts say "charged to your Debit Card on 03-12-26 at PSS GAMBANG RSA",
@@ -91,7 +91,7 @@ function payee(t) {
   const s = String(t);
   const tries = [
     new RegExp('\\b(?:merchant(?:\\s+name)?|payee|recipient|penerima|peniaga)\\s*[:\\-]\\s*([^\\n.!]{2,60}?)' + STOP, 'i'),
-    new RegExp('\\b(?:at|di)\\s+([A-Za-z0-9][^\\n.!]{1,60}?)' + STOP, 'gi'),
+    new RegExp('\\b(?:at|di|by|from)\\s+([A-Za-z0-9][^\\n.!]{1,60}?)' + STOP, 'gi'),
     new RegExp('\\b(?:to|kepada)\\s+([A-Za-z0-9][^\\n.!]{1,60}?)' + STOP, 'gi'),
   ];
   for (const re of tries) for (const x of s.matchAll(re.global ? re : new RegExp(re.source, 'gi'))) { const v = x[1].trim(); if (v && !NOTPAYEE.test(v)) return v; }

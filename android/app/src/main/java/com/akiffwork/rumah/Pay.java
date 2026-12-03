@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 final class Pay {
     static final String PREFS = "pay";
     // Same words the Rumah server accepts: money going out, in English and Malay.
-    static final Pattern RM = Pattern.compile("RM\\s?[0-9][0-9,]*(\\.[0-9]{1,2})?", Pattern.CASE_INSENSITIVE);
+    static final Pattern RM = Pattern.compile("(RM|MYR)\\s?[0-9][0-9,]*(\\.[0-9]{1,2})?|[0-9][0-9,]*(\\.[0-9]{1,2})?\\s?(MYR|RM)\\b", Pattern.CASE_INSENSITIVE);
     static final Pattern PAID = Pattern.compile("paid|payment|sent|spent|purchase|debited|deducted|charged|transaction|pembayaran|bayaran|dibayar|transfer|pindahan|duitnow", Pattern.CASE_INSENSITIVE);
     private static final String SEP = "\u001e";
     // Apps whose name looks like a bank or e-wallet are watched by default. Anything else must be switched on by hand.
