@@ -368,3 +368,6 @@ body.kid .chips:has([data-who]){display:none}
 .nrv .nm{font-size:12px;opacity:.75;margin-top:4px}
 .nquote{display:flex;gap:10px;align-items:center;background:var(--nc);color:#3b2f28;border-radius:6px;padding:10px 12px;font-weight:600;font-size:14px}
 .nquote .m{color:#3b2f28;opacity:.7;font-weight:500}
+.ngeo{font-size:12px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nview .ngeo{font-size:13px;margin-top:8px}
+.ngeo-f{margin-top:4px}
