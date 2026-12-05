@@ -20,6 +20,11 @@ public class PayListener extends NotificationListenerService {
             "com.google.android.gm", "com.microsoft.office.outlook", "com.android.chrome", "com.chrome.beta",
             "com.google.android.apps.dynamite", "jp.naver.line.android", "com.viber.voip", "com.tencent.mm"));
     private final Map<String, Long> recent = new LinkedHashMap<>();
+    private android.database.ContentObserver shots;
+
+    // Payment screenshots are watched only while notification access is on (this service is running).
+    @Override public void onListenerConnected() { try { if (shots == null) shots = Shot.watch(this); } catch (Exception ignored) { } }
+    @Override public void onListenerDisconnected() { if (shots != null) { getContentResolver().unregisterContentObserver(shots); shots = null; } }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {

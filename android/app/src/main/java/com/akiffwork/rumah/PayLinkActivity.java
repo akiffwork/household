@@ -79,6 +79,7 @@ public class PayLinkActivity extends Activity {
                 }).start();
             });
         }
+        shots(linked && ok);
         apps();
         button("Back to Rumah", false, v -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -86,6 +87,33 @@ public class PayLinkActivity extends Activity {
             finish();
         });
     }
+
+    // Payment screenshots: read on the phone; only the amount, shop name and reference are sent.
+    private void shots(boolean ready) {
+        text("Payment screenshots", 19, true, getColor(R.color.ink));
+        text("Take a screenshot of a \"Successful\" payment page and Rumah adds it to Payments to log. The text is read on this phone; the picture is never uploaded. If the bank also sends a notification for the same payment, you get it once.", 14, false, getColor(R.color.muted));
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setText("Read payment screenshots"); sw.setTextSize(16); sw.setTextColor(getColor(R.color.ink));
+        sw.setEnabled(ready);
+        sw.setChecked(Shot.on(this) && Shot.allowed(this));
+        sw.setOnCheckedChangeListener((b, on) -> {
+            Shot.set(this, on);
+            if (on && !Shot.allowed(this)) requestPermissions(new String[]{Shot.permission()}, 7);
+        });
+        sw.setPadding(0, dp(10), 0, dp(10));
+        box.addView(sw);
+        if (Shot.on(this) && !Shot.allowed(this)) {
+            text("Rumah needs photo access to see new screenshots. Choose \"Allow all\" (\"Select photos\" can't see new screenshots).", 14, false, getColor(R.color.muted));
+            button("Allow photo access", true, v -> {
+                if (shouldShowRequestPermissionRationale(Shot.permission()) || Pay.prefs(this).getBoolean("askedPhotos", false) == false) { Pay.prefs(this).edit().putBoolean("askedPhotos", true).apply(); requestPermissions(new String[]{Shot.permission()}, 7); }
+                else startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            });
+        }
+        if (!ready) text("Finish steps 1 and 2 first.", 14, false, getColor(R.color.muted));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] p, int[] r) { super.onRequestPermissionsResult(code, p, r); draw(); }
 
     // Apps that showed money-looking notifications. Banks and e-wallets are on by default; the person can change any of them.
     private void apps() {

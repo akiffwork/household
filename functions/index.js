@@ -125,8 +125,17 @@ exports.payIn = functions
     const amt = Number(String(q.amt || '').replace(/[^\d.]/g, '')) || p.amt;
     const to = String(q.to || '').slice(0, 80).trim() || p.to;
     if (!amt || amt <= 0 || amt > 100000) { await note('ignored: no amount'); return res.status(200).send('ignored: no amount'); }
-    await note('saved RM ' + amt.toFixed(2) + (to ? ' at ' + to : ''));
-    const ref = await db.collection(`${base}/people/${email}/inbox`).add({ amt, to, t, src: String(q.src || '').slice(0, 30), at: new Date().toISOString() });
+    const shot = String(q.shot || '') === '1', src = shot ? 'Screenshot' : String(q.src || '').slice(0, 30), inbox = db.collection(`${base}/people/${email}/inbox`);
+    // A payment screenshot and the bank's own notification are the same payment: keep one, with the better shop name.
+    const near = (await inbox.where('amt', '==', amt).get()).docs.find(d => { const x = d.data(); return Math.abs(Date.now() - Date.parse(x.at || 0)) < 20 * 60000 && (shot || /screenshot/i.test(x.src || '')); });
+    if (near) {
+      const x = near.data(), better = shot ? (to || x.to) : (x.to || to);
+      if (better !== x.to) await near.ref.update({ to: better });
+      await note('same payment as before' + (better ? ' (' + better + ')' : ''));
+      return res.status(200).send('ok: already there');
+    }
+    await note('saved RM ' + amt.toFixed(2) + (to ? ' at ' + to : '') + (shot ? ' from a screenshot' : ''));
+    const ref = await inbox.add({ amt, to, t, src, at: new Date().toISOString(), ...(q.ref ? { ref: String(q.ref).slice(0, 40) } : {}) });
     const tokSnap = await db.collection(`${base}/tokens`).where('member', '==', member).get();
     if (!tokSnap.empty) {
       const tokens = tokSnap.docs.map(d => d.id);
