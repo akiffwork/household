@@ -396,7 +396,7 @@ function pickFolder(){ const tp = getToken();
   new P.PickerBuilder().setTitle('Choose the receipts folder').addView(mine).addView(shared).setOAuthToken(tok).setDeveloperKey(firebaseConfig.apiKey).setAppId(firebaseConfig.messagingSenderId)
    .setCallback(d => { if (d.action === P.Action.PICKED) { const f = d.docs[0]; ok({root: f.id, name: f.name, url: f.url || 'https://drive.google.com/drive/folders/' + f.id}); } else if (d.action === P.Action.CANCEL) no({code:'cancel'}); }).build().setVisible(true); }, onerror: () => no({code:'not_loaded'}) }))); }
 async function chooseDriveFolder(){ try { const f = await pickFolder(); try { localStorage.setItem('rumah:drivePicked:' + user.email, f.root); } catch(e) {}
-  api.set('settings', 'home', {...strip(settings()), drive: {...driveCfg(), ...f}}); toast('Receipts will copy to ' + f.name); setTimeout(render, 100); copyPending(true); }
+  api.set('settings', 'home', {...strip(settings()), drive: {...driveCfg(), ...f, ...(f.root !== driveCfg().root ? {sel: '', mem: ''} : {})}}); toast('Receipts will copy to ' + f.name); setTimeout(render, 100); copyPending(true); }
  catch(e) { if (e.code !== 'cancel') toast(driveErr(e)); } }
 function driveErr(e){ const c = e && e.code; return c === 'not_loaded' ? 'Google Drive did not load. Check your connection.' : c === 'popup_closed' || c === 'popup_failed_to_open' || c === 'popup' ? 'Allow the Google window to open, then try again.' : c === 'access_denied' ? 'Drive permission was not given.' : c === 'nofolder' ? 'Choose the Drive folder again on this phone (Household).' : 'Could not copy to Google Drive' + (c ? ' (' + c + ')' : '') + '.'; }
 async function driveUpload(tok, blob, type, name){
@@ -409,7 +409,7 @@ async function driveUpload(tok, blob, type, name){
  const j = await res.json(); return {id: j.id, url: safeUrl(j.webViewLink) || 'https://drive.google.com/file/d/' + j.id + '/view'}; }
 async function copyOne(tok, r, blob){ if (!blob) blob = await (await fetch(await getFileUrl(r.file))).blob();
  const g = await driveUpload(tok, blob, r.file.type, fileName(r)); api.upd('tax', r.id, {drive: g}); return g; }
-const pendingDrive = () => S.tax.filter(r => r.file && !r.drive && !r.ex);
+const pendingDrive = () => S.tax.filter(r => r.file && !r.drive && !r.file.drive && !r.file.pv && !r.ex);
 // interactive: true only when called from a tap (may show the Google window).
 async function copyPending(interactive){ if (!driveReady() || driveBusy || !navigator.onLine) return; const list = pendingDrive(); if (!list.length) return;
  if (!interactive && !(gTok && Date.now() < gTokExp)) return;
@@ -501,7 +501,7 @@ function settingsForm(){ const s = settings();
  '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
  '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
  (S.members.some(m => m.role === 'Child') ? '<label>Kids view</label><div class="row" style="border:0;padding-top:0;flex-wrap:wrap;gap:8px"><div class="main" style="flex-basis:100%"><div class="m">Hand this phone to a child: they only see their chores, points, notes and wishes. Leaving needs the parent PIN.</div></div>'+S.members.filter(m => m.role === 'Child').map(m => '<button type="button" class="btn ghost" data-kid="'+esc(m.id)+'">Open '+esc(m.name)+'\'s view</button>').join('')+'<button type="button" class="link" data-act="kidpin">'+(settings().kidPin ? 'Change PIN' : 'Set PIN')+'</button></div>' : '') + '<label>Bin</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deleted entries wait here for 30 days so you can bring them back. '+(S.trash.length ? S.trash.length + ' in the Bin now.' : 'Empty now.')+'</div></div><button type="button" class="btn ghost" data-act="bin">Open Bin</button></div>' + '<label>Start fresh</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deletes every chore, bill, spending, saving, receipt, event, meal, list and grocery item for both of you. Keeps family members who have an email, the household name, and your Drive folder.</div></div><button type="button" class="btn ghost" id="wipeAll" style="color:var(--chili)">Delete everything</button></div>' +
- (driveAvail() ? '<label>Google Drive copy of receipts</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone. New receipts copy there by themselves.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared receipts folder. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' : ''),
+ (driveAvail() ? '<label>Google Drive folder for photos</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared folder. Photos and receipts go there. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' + kdRow() : ''),
  onSubmit: f => { S.members.forEach(m => { const el = f['mn_'+m.id]; if (!el) return; const n = el.value.trim() || m.name, r = f['mr_'+m.id].value, e = f['me_'+m.id].value.trim().toLowerCase(); const bd = f['mb_'+m.id] ? f['mb_'+m.id].value : (m.bday||''), an = f['ma_'+m.id] && r !== 'Child' ? f['ma_'+m.id].value : (m.anniv||''); if (n !== m.name || r !== (m.role||'') || e !== (m.email||'') || bd !== (m.bday||'') || an !== (m.anniv||'')) api.upd('members', m.id, {name: n, role: r, email: e, bday: bd, anniv: an});
   if (an && an !== (m.anniv||'')) { const sp2 = S.members.find(x => x.id !== m.id && ADULT(x) && x.role !== 'Child' && ((m.role === 'Husband' && x.role === 'Wife') || (m.role === 'Wife' && x.role === 'Husband'))); if (sp2 && !sp2.anniv && !(f['ma_'+sp2.id] && f['ma_'+sp2.id].value)) api.upd('members', sp2.id, {anniv: an}); } });
   addMember(f); api.set('settings', 'home', {...strip(settings()), name: f.hname.value.trim()}); } });
@@ -1527,6 +1527,146 @@ async function signIn(){ const p = new FB.GoogleAuthProvider(); p.setCustomParam
  try { await FB.signInWithPopup(auth, p); }
  catch(e) { if (['auth/popup-blocked','auth/operation-not-supported-in-this-environment','auth/cancelled-popup-request'].includes(e.code)) return FB.signInWithRedirect(auth, p); if (e.code !== 'auth/popup-closed-by-user') toast(authMsg(e)); } }
 function signOut(){ if (auth) FB.signOut(auth); }
+
+/* ---------- photos in Google Drive (from Rumah Kita) ----------
+   The full photo or PDF goes to the household's Google Drive folder (the one picked under Household >
+   Google Drive, shared with the family). The app keeps the small thumbnail and a readable preview
+   (about 1000 px, ~80 KB) so everyone sees the photo straight away, offline too. Private "My money"
+   receipts go to this person's own "Rumah (private)" folder, never shared.
+   Selfies: the full-size selfie also goes to <folder>/Selfies; notes saved to Memories go to
+   <folder>/Memories as a polaroid or sticky-note picture. The 640 px selfie stays on the note.
+   When Drive can't be reached (offline, Google permission expired after an hour), the original waits on
+   this phone (IndexedDB rumah-drive) until "Send now" or the next upload. */
+const KD_API = 'https://www.googleapis.com/drive/v3/files', KD_UP = 'https://www.googleapis.com/upload/drive/v3/files';
+let kdQn = 0, kdBusy = false;
+const em = () => (user && user.email) || '';
+const kdOn = () => !!googleClientId && !!user && !DEMO && mode === 'db' && !kidMode();
+const kdCfg = () => driveCfg();
+const kdUsable = () => kdOn() && driveReady();
+const kdFresh = () => !!gTok && Date.now() < gTokExp;
+const kdAsked = () => { try { return localStorage.getItem('rumah:kdOk:' + em()) === '1'; } catch(e) { return false; } };
+function kdToken(){ if (kdFresh()) return Promise.resolve(gTok); return loadGoogle().then(getToken).then(t => { try { localStorage.setItem('rumah:kdOk:' + em(), '1'); } catch(e) {} return t; }); }
+async function kdReq(url, opt){ const r = await fetch(url, {...opt, headers: {Authorization: 'Bearer ' + gTok, ...((opt || {}).headers || {})}});
+ if (r.status === 401) { gTok = null; throw {code: 'expired'}; } if (r.status === 404 || r.status === 403) throw {code: 'http_' + r.status}; if (!r.ok) throw {code: 'http_' + r.status}; return r; }
+const kdFolder = async (name, parent) => (await (await kdReq(KD_API + '?fields=id,webViewLink&supportsAllDrives=true', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name, mimeType: 'application/vnd.google-apps.folder', ...(parent ? {parents: [parent]} : {})})})).json());
+async function kdUpload(parent, blob, type, name){ const fd = new FormData();
+ fd.append('metadata', new Blob([JSON.stringify({name, parents: [parent], mimeType: type})], {type: 'application/json'})); fd.append('file', blob);
+ const j = await (await kdReq(KD_UP + '?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink', {method: 'POST', body: fd})).json();
+ return {drive: j.id, link: safeUrl(j.webViewLink) || 'https://drive.google.com/file/d/' + j.id + '/view'}; }
+async function kdParent(priv){ if (!priv) { if (!kdUsable()) throw {code: 'nofolder'}; return kdCfg().root; }
+ if (myMoney.kdPriv) return myMoney.kdPriv; const f = await kdFolder('Rumah (private)'); saveMyMoney({kdPriv: f.id}); return f.id; }
+const kdErr = e => { const c = e && e.code; return c === 'nofolder' ? 'Connect Google Drive on this phone first (Household).' : c === 'http_403' || c === 'http_404' ? 'Google Drive said no. Pick the shared folder again under Household.' : driveErr(e); };
+
+/* Originals waiting on this phone. */
+const kdDb = () => new Promise((ok, no) => { const r = indexedDB.open('rumah-drive', 1); r.onupgradeneeded = () => r.result.createObjectStore('q', {keyPath: 'id'}); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+async function kdQ(m, fn){ const db = await kdDb(); return new Promise((ok, no) => { const t = db.transaction('q', m), req = fn(t.objectStore('q')); t.oncomplete = () => ok(req && req.result); t.onerror = () => no(t.error); }); }
+const kdQAll = async () => { try { return ((await kdQ('readonly', s => s.getAll())) || []).filter(x => x.by === em()); } catch(e) { return []; } };
+const kdQCount = async () => { const n = (await kdQAll()).length; if (n !== kdQn) { kdQn = n; render(); } return n; };
+// Put the Drive fields on every entry that holds this file (receipts, commitments, chore photos...).
+function kdPatch(fid, extra){ COLS.forEach(c => (S[c] || []).forEach(doc => Object.keys(doc).forEach(k => { const v = doc[k]; if (k === 'id' || !v || typeof v !== 'object') return; let hit = false;
+ const nv = JSON.parse(JSON.stringify(v), (kk, x) => x && typeof x === 'object' && !Array.isArray(x) && x.id === fid && 'n' in x ? (hit = true, {...x, ...extra}) : x); if (hit) api.upd(c, doc.id, {[k]: nv}); }))); }
+const kdDelChunks = (f, n) => { for (let i = 0; i < n; i++) guard(FB.deleteDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i))); };
+async function kdFlush(){ if (kdBusy || !kdOn() || !navigator.onLine) return; const list = await kdQAll(); if (!list.length) return kdQCount();
+ kdBusy = true; let n = 0;
+ try { await kdToken(); for (const x of list) { try { if (x.kind) { if (await kdNoteUp(x)) { await kdQ('readwrite', s => s.delete(x.id)); n++; } continue; }
+   const up = await kdUpload(await kdParent(x.priv), x.blob, x.type, x.name);
+   if (x.pdf) { kdPatch(x.id, {...up, n: 0}); kdDelChunks({id: x.id, priv: x.priv}, x.n || 0); } else kdPatch(x.id, up);
+   await kdQ('readwrite', s => s.delete(x.id)); n++; } catch(e) { if (e.code === 'expired' || e.code === 'nofolder') throw e; } }
+  if (n) toast(n + ' photo' + (n === 1 ? '' : 's') + ' sent to Google Drive', {icon: 'ok'}); }
+ catch(e) { toast(kdErr(e)); } finally { kdBusy = false; kdQCount(); } }
+
+/* Saving: preview in the app, original to Drive (or waiting on this phone). */
+const _putFileD = putFile; putFile = async (blob, type, name, thumb, priv) => { if (!kdOn() || (!priv && !kdUsable())) return _putFileD(blob, type, name, thumb, priv);
+ const pdf = type === 'application/pdf'; let up = null;
+ if (kdFresh() || kdAsked()) { try { await kdToken(); up = await kdUpload(await kdParent(priv), blob, type, name); } catch(e) {} }
+ if (pdf && up) return {id: rid(), type, name, n: 0, thumb, pv: 1, ...up, ...(priv ? {priv: true} : {})};
+ let prev = blob; if (!pdf) { try { prev = await shrink(await loadImg(blob), 1000, .68); } catch(e) {} }
+ const f = {...await _putFileD(prev, type, name, thumb, priv), pv: 1, ...(up || {})}; fileUrls.set(f.id, URL.createObjectURL(blob));
+ if (!up) { try { await kdQ('readwrite', s => s.put({id: f.id, by: em(), blob, type, name, priv: !!priv, pdf, n: f.n})); } catch(e) {} kdQCount(); }
+ return f; };
+// Opening: the original from Drive when this phone may read it, else the preview, else the Drive link.
+const _getFileUrlD = getFileUrl; getFileUrl = async f => { if (!f || !f.id) return ''; if (fileUrls.has(f.id)) return fileUrls.get(f.id);
+ if (f.drive && kdOn() && kdFresh()) { try { const b = await (await kdReq(KD_API + '/' + f.drive + '?alt=media&supportsAllDrives=true')).blob(); const u = URL.createObjectURL(b); fileUrls.set(f.id, u); return u; } catch(e) {} }
+ if (!f.n && f.link) return f.link; return _getFileUrlD(f); };
+const _delFileD = delFile; delFile = f => { if (f && f.drive && kdFresh() && !fileRefs(f)) kdReq(KD_API + '/' + f.drive + '?supportsAllDrives=true', {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trashed: true})}).catch(() => {});
+ if (f && f.id) kdQ('readwrite', s => s.delete(f.id)).then(kdQCount, () => {}); return _delFileD(f); };
+const _wireAttachD = wireAttach; wireAttach = f => { const r = _wireAttachD(f); try { const o = $('#attOpen'); if (f && f.link && o && !$('#attDrive')) o.insertAdjacentHTML('afterend', '<a id="attDrive" class="link" href="' + esc(f.link) + '" target="_blank" rel="noopener">Open original in Drive</a>'); } catch(e) {} return r; };
+
+/* Moving photos that are already in the app. A tax receipt already copied to Drive keeps that copy. */
+const kdOld = () => { const out = new Map(); COLS.forEach(c => (S[c] || []).forEach(doc => JSON.stringify(doc, (k, x) => { if (x && typeof x === 'object' && !Array.isArray(x) && x.id && x.n > 0 && !x.drive && !x.pv && x.type && !doc.ex && !out.has(x.id)) out.set(x.id, {f: x, copy: c === 'tax' && doc.drive && doc.drive.id && doc.file && doc.file.id === x.id ? doc.drive : null}); return x; }))); return [...out.values()]; };
+async function kdMoveOld(){ const list = kdOld(); if (!list.length) return kdMoveNotes(); let n = 0; const t = toast('Moving ' + list.length + ' photo' + (list.length === 1 ? '' : 's') + ' to Google Drive...', {icon: 'busy', ms: 60000});
+ try { await kdToken(); for (const {f, copy} of list) { try { const blob = await (await fetch(await _getFileUrlD(f))).blob();
+   const up = copy ? {drive: copy.id, link: safeUrl(copy.url) || 'https://drive.google.com/file/d/' + copy.id + '/view'} : await kdUpload(await kdParent(f.priv), blob, f.type, f.name || 'photo');
+   if (f.type === 'application/pdf') { kdPatch(f.id, {...up, n: 0, pv: 1}); kdDelChunks(f, f.n); }
+   else { const p = await _putFileD(await shrink(await loadImg(blob), 1000, .68), f.type, f.name, f.thumb, f.priv); kdPatch(f.id, {...up, id: p.id, n: p.n, pv: 1}); kdDelChunks(f, f.n); }
+   n++; } catch(e) { if (e.code === 'expired' || e.code === 'nofolder') throw e; } }
+  t.update(n + ' photo' + (n === 1 ? '' : 's') + ' moved. The app now keeps only small previews.', {icon: 'ok'}); kdMoveNotes(); }
+ catch(e) { t.update(kdErr(e), {icon: 'err'}); } }
+
+/* Household sheet extras, and a Home banner while originals wait on this phone. */
+function kdRow(){ if (!kdUsable()) return ''; const old = kdOld().length + kdOldNotes().length;
+ return '<div class="m" style="margin:-6px 0 10px;color:var(--muted)">Receipts, chore and House photos, selfies and Memories go there. The app keeps small previews.' + (kdQn ? ' ' + kdQn + ' waiting on this phone.' : '') + '</div>'
+  + (kdQn || old ? '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">' + (kdQn ? '<button type="button" class="btn" data-kd="flush">Send ' + kdQn + ' now</button>' : '') + (old ? '<button type="button" class="btn ghost" data-kd="move">Move ' + old + ' older photo' + (old === 1 ? '' : 's') + ' to Drive</button>' : '') + '</div>' : ''); }
+const _vHomeD = vHome; vHome = (...a) => { const h = _vHomeD(...a); return kdOn() && kdQn && kdUsable() ? '<div class="banner">' + kdQn + ' photo' + (kdQn === 1 ? '' : 's') + ' waiting to go to Google Drive. <button class="link" data-kd="flush">Send now</button></div>' + h : h; };
+document.addEventListener('click', e => { const b = e.target.closest('[data-kd]'); if (!b) return; e.preventDefault(); const v = b.dataset.kd;
+ if (v === 'flush') kdFlush(); else if (v === 'move') { closeSheet(); kdMoveOld(); } });
+let kdBoot = false; const _renderD = render; render = (...a) => { const r = _renderD(...a); if (!kdBoot && kdOn() && loaded) { kdBoot = true; kdQCount(); } return r; };
+
+/* Selfies and Memories. */
+let kdSelfie = null;
+document.addEventListener('change', e => { const i = e.target; if (i && i.matches && i.matches('#sheetForm .nsel input[type=file]') && i.files && i.files[0]) kdSelfie = i.files[0]; }, true);
+const _noteFormD = noteForm; noteForm = (...a) => { kdSelfie = null; return _noteFormD(...a); };
+const kdSubKey = {sel: 'sel', mem: 'mem'}, kdSubName = {sel: 'Selfies', mem: 'Memories'};
+async function kdSub(kind){ const c = kdCfg(), k = kdSubKey[kind]; if (c[k]) return c[k]; if (!kdUsable()) throw {code: 'nofolder'};
+ try { const f = await kdFolder(kdSubName[kind], c.root); await api.set('settings', 'home', {...strip(settings()), drive: {...kdCfg(), [k]: f.id}}); return f.id; } catch(e) { if (e.code === 'expired') throw e; return c.root; } }
+const kdNoteOf = x => (S.notes || []).find(n => x.nid ? n.id === x.nid : n.dk === x.dk);
+async function kdNoteUp(x){ if (!kdNoteOf(x) && x.dk && !x.tries) { x.tries = 1; await new Promise(r => setTimeout(r, 4000)); }
+ const n0 = kdNoteOf(x); if (!n0 && (x.nid || x.tries)) return true;
+ let up; try { up = await kdUpload(await kdSub(x.kind), x.blob, 'image/jpeg', x.name); }
+ catch(e) { if (e.code === 'expired' || e.code === 'nofolder') throw e; up = await kdUpload(kdCfg().root, x.blob, 'image/jpeg', x.name); }
+ const n = kdNoteOf(x); if (n) api.upd('notes', n.id, {[x.kind === 'sel' ? 'sdrive' : 'mdrive']: up}); return true; }
+async function kdNoteSend(x){ x = {id: 'note:' + x.kind + ':' + (x.nid || x.dk), by: em(), ...x};
+ if (kdFresh() || kdAsked()) { try { await kdToken(); if (await kdNoteUp(x)) return; } catch(e) {} }
+ try { await kdQ('readwrite', s => s.put(x)); } catch(e) {} kdQCount(); }
+const kdStamp = at => { const d = at ? new Date(at) : new Date(), p = k => d.toLocaleString('en-CA', {timeZone: 'Asia/Kuala_Lumpur', ...k});
+ return p({year: 'numeric', month: '2-digit', day: '2-digit'}) + ' ' + p({hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).replace(':', ''); };
+const kdFile = (what, n) => (what + ' ' + kdStamp(n.at) + ' ' + (mName(n.from) || '')).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.jpg';
+const kdBlob = url => fetch(url).then(r => r.blob());
+const _apiAddDN = api.add; api.add = (c, d, ...a) => {
+ if (c === 'notes' && d && d.photo && kdUsable() && !d.ex) { const dk = rid(), orig = kdSelfie; kdSelfie = null; d = {...d, dk};
+  const r = _apiAddDN.call(api, c, d, ...a);
+  (async () => { let b = null; try { b = orig ? await shrink(await loadImg(orig), 2048, .86) : null; } catch(e) {} if (!b) b = await kdBlob(d.photo);
+   kdNoteSend({kind: 'sel', dk, blob: b, name: kdFile('Selfie', d)}); })().catch(() => {});
+  return r; }
+ return _apiAddDN.call(api, c, d, ...a); };
+function kdWrap(g, text, w){ const out = []; String(text || '').split('\n').forEach(par => { let line = ''; par.split(/\s+/).forEach(wd => { const t = line ? line + ' ' + wd : wd; if (g.measureText(t).width > w && line) { out.push(line); line = wd; } else line = t; }); out.push(line); }); return out; }
+async function kdCard(n){ const W = 1080, P = 64, ff = getComputedStyle(document.body).fontFamily || 'sans-serif', ph = okNotePhoto(n.photo);
+ let img = null; if (ph) { try { img = await loadImg(await kdBlob(n.photo)); } catch(e) {} }
+ const c = document.createElement('canvas'), g = c.getContext('2d'), tw = W - P * 2, fs = img ? 44 : 60;
+ g.font = '500 ' + fs + 'px ' + ff; const lines = kdWrap(g, n.text, tw).slice(0, img ? 6 : 14);
+ const top = img ? P + tw : P + 40, H = Math.max(img ? 0 : W, top + (lines.filter(Boolean).length ? 40 + lines.length * fs * 1.35 : 0) + 150);
+ c.width = W; c.height = Math.round(H);
+ g.fillStyle = img ? '#fffdf8' : NOTE_COL[(n.color || 0) % NOTE_COL.length]; g.fillRect(0, 0, W, c.height);
+ if (img) { const k = Math.min(img.naturalWidth, img.naturalHeight); g.drawImage(img, (img.naturalWidth - k) / 2, (img.naturalHeight - k) / 3, k, k, P, P, tw, tw); }
+ g.fillStyle = '#3b2a22'; g.font = '500 ' + fs + 'px ' + ff; g.textBaseline = 'top';
+ let y = top + (img ? 44 : 40); lines.forEach(l => { g.fillText(l, P, y); y += fs * 1.35; });
+ const when = n.at ? new Date(n.at).toLocaleDateString('en-MY', {timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', year: 'numeric'}) : '';
+ const foot = [(mName(n.from) || '') + ' → ' + (n.to ? mName(n.to) : 'Everyone'), when, n.geo && n.geo.place].filter(Boolean).join(' · ');
+ g.font = '400 30px ' + ff; g.fillStyle = 'rgba(59,42,34,.62)'; g.fillText(foot, P, c.height - P - 34);
+ g.font = '700 30px ' + ff; g.textAlign = 'right'; g.fillStyle = 'rgba(59,42,34,.45)'; g.fillText((settings().name || 'Rumah').trim(), W - P, c.height - P - 34);
+ return new Promise(ok => c.toBlob(ok, 'image/jpeg', .9)); }
+const _noteSaveD = noteSave; noteSave = (n, on, ...a) => { const r = _noteSaveD(n, on, ...a);
+ if (on && n && !n.mdrive && !n.ex && kdUsable()) kdCard(n).then(b => b && kdNoteSend({kind: 'mem', nid: n.id, blob: b, name: kdFile('Memory', n)})).catch(() => {});
+ return r; };
+const kdOldNotes = () => (S.notes || []).filter(n => !n.ex && ((okNotePhoto(n.photo) && !n.sdrive) || (n.saved && !n.mdrive && !(n.replyTo && byId('notes', n.replyTo)))));
+async function kdMoveNotes(){ const list = kdOldNotes(); if (!list.length || !kdUsable()) return; let k = 0; const t = toast('Sending selfies and Memories to Google Drive...', {icon: 'busy', ms: 60000});
+ try { await kdToken(); for (const n of list) { try {
+   if (okNotePhoto(n.photo) && !n.sdrive) { await kdNoteUp({kind: 'sel', nid: n.id, blob: await kdBlob(n.photo), name: kdFile('Selfie', n)}); k++; }
+   if (n.saved && !n.mdrive && !(n.replyTo && byId('notes', n.replyTo))) { const b = await kdCard(n); if (b) { await kdNoteUp({kind: 'mem', nid: n.id, blob: b, name: kdFile('Memory', n)}); k++; } }
+  } catch(e) { if (e.code === 'expired' || e.code === 'nofolder') throw e; } }
+  t.update(k + ' selfies and Memories sent to Google Drive.', {icon: 'ok'}); }
+ catch(e) { t.update(kdErr(e), {icon: 'err'}); } }
+const _memoriesFormD = memoriesForm; memoriesForm = (...a) => { const r = _memoriesFormD(...a); try { const c = kdCfg(); if (kdOn() && c.mem && !$('#kdMem')) $('#sheetBody').insertAdjacentHTML('beforeend', '<p class="note" id="kdMem">Also kept in Google Drive. <a class="link" target="_blank" rel="noopener" href="https://drive.google.com/drive/folders/' + esc(c.mem) + '">Open Memories folder</a></p>'); } catch(e) {} return r; };
 
 /* ---------- boot ---------- */
 ui.month = ym(today()); ui.calMonth = ui.month; route();
