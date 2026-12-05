@@ -8,9 +8,11 @@ on:
   push:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
 permissions:
   contents: write
-concurrency: android
+concurrency: android-${{ github.ref }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,7 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - name: Make the signing key (first run only)
-        if: env.KEY_PASS != '' && hashFiles('android/rumah.p12') == ''
+        if: env.KEY_PASS != '' && hashFiles('android/rumah.p12') == '' && github.event_name != 'pull_request'
         run: |
           keytool -genkeypair -keystore android/rumah.p12 -storetype PKCS12 -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
             -alias rumah -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Rumah, O=Rumah, C=MY"
@@ -45,7 +47,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: Rumah-apk, path: out/Rumah.apk }
       - name: Publish release
-        if: env.KEY_PASS != ''
+        if: env.KEY_PASS != '' && github.event_name != 'pull_request'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release create "android-${VERSION_CODE}" out/Rumah.apk --title "Rumah Android app 1.${VERSION_CODE}" \

@@ -38,4 +38,6 @@ android {
 
 dependencies {
     implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    // Reads text in payment screenshots on the phone (offline, built in).
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 }
