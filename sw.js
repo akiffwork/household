@@ -1,5 +1,5 @@
 // Offline support: the app files are cached on the phone. Household data syncs through Firestore's own offline cache.
-const V = 'rumah-v78';
+const V = 'rumah-v79';
 const SHELL = ['./', './index.html', './style.css', './app.js', './avatars.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.svg', './icons/favicon-32.png', './favicon.ico'];
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const CDN = [FB + 'firebase-app.js', FB + 'firebase-auth.js', FB + 'firebase-firestore.js'];
@@ -28,7 +28,7 @@ self.addEventListener('fetch', e => {
 
 // Tapping a notification opens the app on the Chores tab.
 self.addEventListener('notificationclick', e => {
-  e.notification.close();
+  if (!/^chore-/.test(e.notification.tag || '')) e.notification.close();
   e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => { const url = (e.notification.data && e.notification.data.url) || './#chores'; const c = cs[0]; if (c) { c.navigate(url).catch(() => {}); return c.focus(); } return self.clients.openWindow(url); }));
 });
 
@@ -41,6 +41,6 @@ self.addEventListener('push', e => {
   e.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(cs => {
     if (d.always !== '1' && cs.some(c => c.visibilityState === 'visible')) return;
     try { if (self.navigator.setAppBadge) self.navigator.setAppBadge().catch(() => {}); } catch (_) {}
-    return self.registration.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: d.tag || 'rumah', data: {url: d.url || './#chores'}});
+    return self.registration.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: d.tag || 'rumah', data: {url: d.url || './#chores'}, ...(/^chore-/.test(d.tag || '') ? {requireInteraction: true, renotify: true} : {})});
   }));
 });
