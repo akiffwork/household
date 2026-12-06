@@ -37,6 +37,7 @@ final class Shot {
     private static final Pattern L_AMT = Pattern.compile("^(amount|total( amount)?|jumlah|amaun|amount paid|you paid|payment amount)\\s*:?$", Pattern.CASE_INSENSITIVE);
     private static final Pattern L_TO = Pattern.compile("^(to|paid to|pay to|transfer to|recipient( name)?|merchant( name)?|payee|beneficiary( name)?|kepada|penerima|nama penerima|bayar kepada|peniaga|receiver)\\s*:?$", Pattern.CASE_INSENSITIVE);
     private static final Pattern L_REF = Pattern.compile("^(reference( id| no\\.?| number)?|ref( id| no\\.?)?|transaction (id|ref(erence)?( no\\.?)?)|no\\.? rujukan|rujukan|invoice no\\.?)\\s*:?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TO_IN = Pattern.compile("\\b(?:to|at|kepada)\\s+([A-Za-z0-9][^.,]{1,50}?)(?=\\s+(?:on|pada|via|ref)\\b|[.,]|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern NOT_NAME = Pattern.compile("^(your|you|my|anda|[0-9 *x-]{6,}$)", Pattern.CASE_INSENSITIVE);
 
     private Shot() {}
@@ -121,6 +122,17 @@ final class Shot {
         return "";
     }
 
+    /** The amount for an Amount / Total label: on its row to the right, or in the next few lines. */
+    private static String amountAfter(List<Line> ls) {
+        for (int i = 0; i < ls.size(); i++) {
+            Line l = ls.get(i);
+            if (!L_AMT.matcher(l.s).matches()) continue;
+            for (Line o : ls) if (o != l && sameRow(o, l) && o.r.left > l.r.right && !amount(o.s).isEmpty()) return amount(o.s);
+            for (int j = i + 1; j < ls.size() && j <= i + 4; j++) if (!amount(ls.get(j).s).isEmpty()) return amount(ls.get(j).s);
+        }
+        return "";
+    }
+
     private static String amount(String s) {
         Matcher m = AMT.matcher(s);
         if (!m.find()) return "";
@@ -135,10 +147,15 @@ final class Shot {
         String s = all.toString();
         if (!OK.matcher(s).find() || MONEY_IN.matcher(s).find() || Pay.PROMO.matcher(s).find()) return null;
         if (s.contains("Payments to log") || s.contains("Tap to add it to Rumah")) return null;
-        String amt = amount(after(ls, L_AMT));
-        if (amt.isEmpty()) amt = amount(s);
+        // A notification shade screenshot holds other apps' prices too: without an Amount label,
+        // only trust an amount on the same line as "Successful" or a paid word.
+        String amt = amountAfter(ls);
+        if (amt.isEmpty()) for (Line l : ls) if (OK.matcher(l.s).find() && !Pay.PROMO.matcher(l.s).find()) { amt = amount(l.s); if (!amt.isEmpty()) break; }
+        if (amt.isEmpty()) for (Line l : ls) if (Pay.PAID.matcher(l.s).find() && !Pay.PROMO.matcher(l.s).find()) { amt = amount(l.s); if (!amt.isEmpty()) break; }
+        if (amt.isEmpty()) { java.util.Set<String> all2 = new java.util.HashSet<>(); Matcher m = AMT.matcher(s); while (m.find()) all2.add((m.group(1) != null ? m.group(1) : m.group(2)).replace(",", "")); if (all2.size() == 1) amt = all2.iterator().next(); }
         if (amt.isEmpty()) return null;
         String to = after(ls, L_TO);
+        if (to.isEmpty()) for (Line l : ls) if (!amount(l.s).isEmpty() && amount(l.s).equals(amt)) { Matcher m = TO_IN.matcher(l.s); if (m.find()) to = m.group(1).trim(); break; }
         if (NOT_NAME.matcher(to).find() || AMT.matcher(to).find()) to = "";
         if (to.length() > 60) to = to.substring(0, 60);
         String ref = after(ls, L_REF).replaceAll("[^A-Za-z0-9-]", "");

@@ -39,7 +39,13 @@ public class PayLinkActivity extends Activity {
     protected void onNewIntent(Intent i) { super.onNewIntent(i); take(i); }
 
     @Override
-    protected void onResume() { super.onResume(); draw(); }
+    protected void onResume() {
+        super.onResume();
+        // Samsung and others stop the listener after updates or long sleeps; ask Android to start it again.
+        if (allowed() && Build.VERSION.SDK_INT >= 24) try { android.service.notification.NotificationListenerService.requestRebind(new ComponentName(this, PayListener.class)); } catch (Exception ignored) { }
+        draw();
+    }
+    private boolean noSleep() { android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE); return pm == null || pm.isIgnoringBatteryOptimizations(getPackageName()); }
 
     private void take(Intent i) {
         Uri u = i == null ? null : i.getData();
@@ -66,6 +72,13 @@ public class PayLinkActivity extends Activity {
                 text("If Android says \"Restricted setting\": tap the button below, then the ⋮ menu at the top, then \"Allow restricted settings\". Come back and try again.", 14, false, getColor(R.color.muted));
                 button("Open app info", false, v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
             }
+        }
+        if (ok && !noSleep()) {
+            text("Your phone may put Rumah to sleep and miss payments. Tap below and choose Allow (or set battery to Unrestricted).", 14, false, getColor(R.color.muted));
+            button("Keep Rumah awake for payments", true, v -> {
+                try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+                catch (Exception e) { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+            });
         }
         if (linked) {
             String last = Pay.prefs(this).getString("last", "");
