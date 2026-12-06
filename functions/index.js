@@ -114,7 +114,7 @@ function parsePay(t) {
 }
 // Who was paid. Card alerts say "charged to your Debit Card on 03-12-26 at PSS GAMBANG RSA",
 // so skip "to your card/account" and prefer the shop after at/di/merchant.
-const NOTPAYEE = /^(?:your|you|my|anda|akaun|account|a\/c|ac|card|kad|debit|credit|kredit|e-?wallet|wallet|\d{1,2}[:.]\d{2}|\d{1,2}\s?(?:am|pm)|\d{1,2}[-\/]\d{1,2})/i;
+const NOTPAYEE = /^(?:the back|the no|the number|your|you|my|anda|akaun|account|a\/c|ac|card|kad|debit|credit|kredit|e-?wallet|wallet|\d{1,2}[:.]\d{2}|\d{1,2}\s?(?:am|pm)|\d{1,2}[-\/]\d{1,2})/i;
 const STOP = '(?=\\s+(?:on|pada|via|using|with|ref|reference|for|from|successful(?:ly)?|berjaya|has|is|was|dated|at\\s+\\d)\\b|[.!\\n]|\\s*$)';
 function payee(t) {
   const s = String(t);
