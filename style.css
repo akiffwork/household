@@ -371,3 +371,90 @@ body.kid .chips:has([data-who]){display:none}
 .ngeo{font-size:12px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nview .ngeo{font-size:13px;margin-top:8px}
 .ngeo-f{margin-top:4px}
+
+/* Arrange Home (kita/homeorder.js) */
+.hoarr { text-align: center; margin: 4px 0 18px; font-size: 13px; }
+.hoarr .link { font-size: 14px; }
+body.hoon #fab { display: none; }
+.hobar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px 10px 16px; margin-bottom: 14px; box-shadow: 0 8px 18px -10px var(--shade); }
+.hobtns { display: flex; gap: 8px; flex: none; }
+.hogrp { margin-bottom: 12px; border: 2px dashed var(--line); border-radius: 20px; background: var(--bg); position: relative; }
+.hogrp.drag { z-index: 6; border-style: solid; border-color: var(--pandan); box-shadow: 0 16px 30px -10px var(--shade); }
+.hoctl { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.hoctl b { flex: 1; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hodrag { color: var(--muted); font-size: 18px; line-height: 1; }
+.hob, .hos { min-width: 34px; min-height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.hob:disabled { opacity: .3; cursor: default; }
+.hos { min-width: 54px; font-size: 12px; padding: 0 8px; }
+.hogrp.off .hos { background: var(--pandan); border-color: var(--pandan); color: var(--onP); }
+.hobody { pointer-events: none; max-height: 100px; overflow: hidden; padding: 0 6px; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.hobody > * { margin-bottom: 0; }
+.hogrp.off .hobody { opacity: .35; }
+.hogrp.off b { color: var(--muted); text-decoration: line-through; }
+#main > .card, #main > details.card { -webkit-touch-callout: none; }
+
+/* Diet (from Rumah Kita) */
+.dring{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.dring.dw{box-shadow:inset 0 0 0 2.5px var(--sage)}
+.dring.dh{outline:2.5px dashed var(--sage);outline-offset:-2.5px}
+.cal button.sel .dring.dw{box-shadow:inset 0 0 0 2.5px var(--onP)}
+.cal button.sel .dring.dh{outline-color:var(--onP)}
+.legend b.dkey{background:none;box-shadow:inset 0 0 0 2px var(--sage);border-radius:50%}
+.dcal{min-height:40px;display:flex;align-items:center;justify-content:center;border-radius:10px;font-weight:600}
+.dcal.today{color:var(--pandan);font-weight:800}
+.dopt{display:block;width:100%;text-align:left;border:1.5px solid var(--line);background:var(--bg);border-radius:14px;padding:12px 14px;margin-bottom:8px;font:inherit;color:inherit;cursor:pointer}
+.dopt b{display:block;font-size:15px}
+.dopt span{font-size:13px;color:var(--muted)}
+.dopt.on{border-color:var(--pandan);background:var(--card);box-shadow:0 0 0 1px var(--pandan)}
+.dstep{display:flex;gap:6px;margin:0 0 12px}
+.dstep i{flex:1;height:5px;border-radius:3px;background:var(--line)}
+.dstep i.on{background:var(--pandan)}
+.dq{font-size:22px;font-weight:800;line-height:1.15;margin:0 0 4px}
+.dlbl{font-size:13px;font-weight:700;margin:12px 0 4px;display:block}
+.dwiz input,.dwiz select{width:100%;box-sizing:border-box}
+.dgrid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.dgrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dtile{border-radius:14px;padding:10px 12px}
+.dtile .v{font-size:20px}
+.dtile .l{font-size:12px}
+.dlogb{white-space:nowrap;padding-left:6px;padding-right:6px}
+.dfood{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px dashed var(--line)}
+.dfoodb{flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;font:inherit;color:inherit}
+.dfoodb .m{font-size:13px;color:var(--muted)}
+.dfoodr{display:flex;gap:10px;align-items:center;flex:none}
+.dhero{background:var(--sageSoft)}
+.dhero .big{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.1;margin:4px 0}
+.dhero .big span{font-size:15px;font-weight:600;color:var(--muted)}
+.dhero .m{font-size:13px;color:var(--muted)}
+.dpill{background:var(--card);border-radius:12px;padding:8px 12px}
+.dbar{height:10px;border-radius:6px;background:var(--card);overflow:hidden;margin:8px 0 0}
+.dbar i{display:block;height:100%;border-radius:6px}
+.dwarn{margin-top:8px;font-size:13px;background:var(--chiliSoft);border-radius:10px;padding:8px 10px}
+.dcheck{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card);border:0;border-radius:12px;padding:10px 12px;margin-top:8px;font:inherit;font-weight:600;color:inherit}
+.dcheck span{width:24px;height:24px;border-radius:7px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;flex:none;font-size:14px}
+.dcheck span.on{background:var(--sage);border-color:var(--sage);color:#fff}
+.dtip{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--mangoSoft);font-size:14px}
+.dchalrow{display:flex;justify-content:space-between;gap:8px;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bg);color:inherit;text-decoration:none;font-size:13px}
+.dkick{font-size:11px;font-weight:800;letter-spacing:.08em;color:var(--muted)}
+.dme,.drv{border-radius:14px;padding:12px;text-align:center}
+.dme{background:var(--sageSoft)}
+.drv{background:var(--bg)}
+.dme .big,.drv .big{font-size:30px;font-weight:800}
+.dme .m,.drv .m{font-size:12px;color:var(--muted)}
+.dwinbox{margin-top:12px;border-radius:14px;padding:14px;text-align:center;background:var(--pandan);color:var(--onP)}
+.dburn{margin:12px 0 4px;border-radius:14px;padding:12px 14px;background:var(--sageSoft)}
+.dburn .m{font-size:13px;color:var(--muted)}
+.dburn .big{font-size:26px;font-weight:800}
+.dburn .big span{font-size:14px;font-weight:600;color:var(--muted)}
+.dinch{display:grid !important;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:6px;padding:6px 0}
+.dinch.m{font-size:12px;color:var(--muted)}
+.didea{display:grid;grid-template-columns:auto 1fr auto;gap:8px 10px;align-items:start;font-size:14px}
+.didea .k1,.didea .k2{font-size:11px;font-weight:800;letter-spacing:.06em;padding-top:2px}
+.didea .k1{color:var(--pandan)}
+.didea .k2{color:var(--chili)}
+body.ondwiz #fab{display:none}
+.dres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dres .btn{width:100%;min-width:0;padding:12px 4px;white-space:nowrap;font-size:15px;text-align:center;justify-content:center}
+.dres .btn.dw{background:var(--sage);color:#fff;box-shadow:0 3px 0 color-mix(in srgb,var(--sage) 65%,#000)}
+.dres .btn.dk{color:var(--chili)}
+@media (max-width:360px){.dres .btn{font-size:14px;padding:12px 2px}}

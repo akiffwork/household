@@ -178,3 +178,42 @@ exports.payIn = functions
     }
     res.status(200).send('ok');
   });
+
+// Diet (from Rumah Kita): reminders from each person's private households/<h>/people/<email>/me/diet.
+// Intermittent fasting: window opens, 1 hour before it closes, and closes. Other diets: 10 minutes before each meal time.
+// Everyone: 9:30 pm check-in when today has no Eh, Easy!/Hampir/Terciduk yet. Skipped while muted or reminders are off.
+const DIET_TIPS = ['Air kosong: zero calories, zero regret, zero ringgit.', '"Sikit je" is how every second plate starts. We see you.', 'Lauk and sayur first, nasi sikit. Boleh!', 'A teh tarik is about 6 teaspoons of sugar. Kosong wins.', 'One Terciduk day is not a verdict. Esok kita sambung.', 'Every Eh, Easy! day is a ring on your calendar. Fill the month!'];
+const hm = s => { const [h, m] = String(s || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const hmTxt = n => { n = ((n % 1440) + 1440) % 1440; const h = Math.floor(n / 60), m = n % 60; return ((h + 11) % 12 + 1) + (m ? ':' + String(m).padStart(2, '0') : '') + (h < 12 ? ' am' : ' pm'); };
+function dietDue(d, now, today){ // what to say in this 15-minute slot, or null
+  const hit = at => { const x = ((at % 1440) + 1440) % 1440; return x <= now && x > now - 15; };
+  const tip = DIET_TIPS[Math.floor(Math.random() * DIET_TIPS.length)];
+  if (d.diet === 'if') { const s = hm(d.ifstart || '12:00'), e = s + (24 - parseInt(d.ifwin || '16'));
+    if (hit(s)) return ['Your eating window is open', `Eat until ${hmTxt(e)}. Lauk and sayur first. ${tip}`];
+    if (hit(e - 60)) return ['1 hour left to eat', `Your window closes at ${hmTxt(e)}. Last meal now if you're hungry.`];
+    if (hit(e)) return ['Window closed. Puasa mode on', `Next meal at ${hmTxt(s)}. Air kosong, teh O or kopi O kosong are fine.`];
+  } else { const names = ['Breakfast', 'Lunch', 'Dinner'];
+    for (let i = 0; i < 3; i++) { const t = (d.times || [])[i]; if (t && hit(hm(t) - 10)) {
+      const goal = d.diet === 'cal' ? `Target ${Number(d.kcal || 0).toLocaleString('en-MY')} kcal today.` : d.diet === 'atkins' ? 'Skip the nasi, roti and mee.' : 'No sweet drinks, kosong only.';
+      return [`${names[i]} in 10 minutes`, `${goal} ${tip}`]; } } }
+  const L = (d.log || {})[today] || {};
+  if (hit(hm('21:30')) && !L.r) return ['How did today go?', 'Eh, Easy!, Hampir or Terciduk? Tap to log it before bed.'];
+  return null; }
+exports.dietNudge = functions.region('asia-southeast1').pubsub.schedule('every 15 minutes').timeZone('Asia/Kuala_Lumpur').onRun(async () => {
+  const db = admin.firestore(); const t = myDate(), my = new Date(Date.now() + 8 * 3600e3), now = my.getUTCHours() * 60 + my.getUTCMinutes(); let sent = 0;
+  const homes = await db.collection('households').listDocuments(); // the household doc itself may not exist, only its collections
+  for (const h of homes) {
+    const base = `households/${h.id}`, tok = await db.collection(`${base}/tokens`).get(); if (tok.empty) continue;
+    const by = {}; tok.docs.forEach(x => { const e = String(x.data().email || '').toLowerCase(); if (e) (by[e] = by[e] || []).push(x.id); });
+    for (const [email, tokens] of Object.entries(by)) {
+      const s = await db.doc(`${base}/people/${email}/me/diet`).get(); const d = s.exists ? s.data() : null;
+      if (!d || !d.diet || d.rem === false || (d.mute && d.mute >= t)) continue;
+      const due = dietDue(d, now, t); if (!due) continue;
+      const res = await admin.messaging().sendEachForMulticast({ tokens, data: { title: due[0], body: due[1], url: './#diet', tag: 'diet' },
+        webpush: { headers: { Urgency: 'high', TTL: '1800' } } });
+      sent += res.successCount;
+      await Promise.all(res.responses.map((r, i) => !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+    }
+  }
+  if (sent) console.log('dietNudge', t, now, sent);
+});
