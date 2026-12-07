@@ -760,16 +760,39 @@ function dayRollover(){ const t = today(); if (t === lastDay) return; lastDay = 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) dayRollover(); });
 setInterval(dayRollover, 60000);
 
-/* ---------- clock (Malaysia time) ---------- */
+/* ---------- clock: the time where this phone is, with its place name ---------- */
+// The rest of the app (today, due dates, budgets) stays on Malaysia time; only the clock card follows the phone.
 const TZ = 'Asia/Kuala_Lumpur';
-function clockParts(){ const d = new Date(); const g = o => new Intl.DateTimeFormat('en-MY', {timeZone: TZ, ...o}).format(d);
+const phoneTZ = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || TZ; } catch(e) { return TZ; } };
+const tzCity = z => z === TZ ? 'Malaysia' : String(z).split('/').pop().replace(/_/g, ' ');
+// Place name: from the phone's location (asked once, on a tap), looked up on OpenStreetMap, kept on this phone only.
+const CPKEY = 'rumah:clockPlace';
+let clkPlace = (() => { try { return JSON.parse(localStorage.getItem(CPKEY) || 'null'); } catch(e) { return null; } })(), clkBusy = false;
+function clockFind(manual){ if (clkBusy) return; clkBusy = true; if (manual) clockLabel();
+ findPlace(r => { clkBusy = false; if (r && r.place) { clkPlace = {place: r.place, at: Date.now()}; try { localStorage.setItem(CPKEY, JSON.stringify(clkPlace)); } catch(e) {} }
+  else if (manual) toast('Could not find where you are. Allow location for this app in your phone settings, then tap again.', {icon: 'info', ms: 6000});
+  clockLabel(); }); }
+// Refresh by itself (no prompt) when location is already allowed and the name is over 15 minutes old.
+function clockAuto(){ if (clkBusy || (clkPlace && Date.now() - clkPlace.at < 15 * 60e3) || !navigator.permissions) return;
+ navigator.permissions.query({name: 'geolocation'}).then(s => { if (s.state === 'granted') clockFind(false); }, () => {}); }
+function clockTz(){ const z = phoneTZ(), off = new Intl.DateTimeFormat('en-US', {timeZone: z, timeZoneName: 'shortOffset'}).formatToParts(new Date()).find(x => x.type === 'timeZoneName');
+ const my = z === TZ ? '' : ' · Malaysia ' + new Intl.DateTimeFormat('en-MY', {timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true}).format(new Date());
+ return tzCity(z) + ' time' + (z === TZ ? '' : (off ? ' · ' + off.value : '') + my); }
+function clockLabelHtml(){
+ if (clkBusy && !clkPlace) return '📍 Finding where you are…';
+ if (clkPlace && clkPlace.place) return '<button type="button" class="cplace" data-clkplace="1" aria-label="Update my place">📍 '+esc(clkPlace.place)+'</button><span class="ctzs">'+esc(clockTz())+'</span>';
+ return '<button type="button" class="cplace" data-clkplace="1">📍 Show my place</button><span class="ctzs">'+esc(clockTz())+'</span>'; }
+function clockLabel(){ const el = document.getElementById('clkZ'); if (el) el.innerHTML = clockLabelHtml(); }
+document.addEventListener('click', e => { if (!e.target.closest('[data-clkplace]')) return; e.preventDefault(); clockFind(true); });
+function clockParts(){ const d = new Date(), Z = phoneTZ(); const g = o => new Intl.DateTimeFormat('en-MY', {timeZone: Z, ...o}).format(d);
  const hm = g({hour:'numeric', minute:'2-digit', hour12:true}).replace(/\s*(am|pm)$/i, ''); const ap = g({hour:'numeric', hour12:true}).match(/am|pm/i)?.[0].toUpperCase() || '';
- const h24 = +new Intl.DateTimeFormat('en-GB', {timeZone: TZ, hour:'2-digit', hour12:false}).format(d) % 24;
+ const h24 = +new Intl.DateTimeFormat('en-GB', {timeZone: Z, hour:'2-digit', hour12:false}).format(d) % 24;
  const greet = h24 < 5 ? 'Selamat malam' : h24 < 12 ? 'Selamat pagi' : h24 < 14 ? 'Selamat tengah hari' : h24 < 19 ? 'Selamat petang' : 'Selamat malam';
  return {hm, ap, day: g({weekday:'long'}), hari: g({weekday:'long'}).replace(/^\w+/, w => ({Monday:'Isnin',Tuesday:'Selasa',Wednesday:'Rabu',Thursday:'Khamis',Friday:'Jumaat',Saturday:'Sabtu',Sunday:'Ahad'})[w] || w), date: g({day:'numeric', month:'long', year:'numeric'}), greet}; }
-function clockCard(){ const c = clockParts(); return '<div class="card clock" aria-live="off"><div class="cg" id="clkG">'+c.greet+(me() ? ', '+esc(me().name) : '')+'</div><div class="ct"><span id="clkT">'+c.hm+'</span><small id="clkA">'+c.ap+'</small></div><div class="cd"><b id="clkD">'+c.day+'</b> <span class="m" id="clkH">'+c.hari+'</span></div><div class="cdt" id="clkDt">'+c.date+'</div><div class="ctz">Malaysia time</div></div>'; }
+function clockCard(){ const c = clockParts(); return '<div class="card clock" aria-live="off"><div class="cg" id="clkG">'+c.greet+(me() ? ', '+esc(me().name) : '')+'</div><div class="ct"><span id="clkT">'+c.hm+'</span><small id="clkA">'+c.ap+'</small></div><div class="cd"><b id="clkD">'+c.day+'</b> <span class="m" id="clkH">'+c.hari+'</span></div><div class="cdt" id="clkDt">'+c.date+'</div><div class="ctz" id="clkZ">'+clockLabelHtml()+'</div></div>'; }
 setInterval(() => { const el = document.getElementById('clkT'); if (!el) return; const c = clockParts(); const set = (id, v) => { const e = document.getElementById(id); if (e && e.textContent !== v) e.textContent = v; };
- set('clkT', c.hm); set('clkA', c.ap); set('clkD', c.day); set('clkH', c.hari); set('clkDt', c.date); set('clkG', c.greet + (me() ? ', ' + me().name : '')); }, 1000);
+ set('clkT', c.hm); set('clkA', c.ap); set('clkD', c.day); set('clkH', c.hari); set('clkDt', c.date); set('clkG', c.greet + (me() ? ', ' + me().name : '')); if (new Date().getSeconds() === 0) { clockLabel(); clockAuto(); } }, 1000);
+setTimeout(clockAuto, 1500); document.addEventListener('visibilitychange', () => { if (!document.hidden) clockAuto(); });
 
 /* ---------- notes for each other ---------- */
 const NOTE_COL = ['#f6dc8c','#f2b8a6','#bcd4b4','#b9cde3'];

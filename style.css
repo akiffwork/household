@@ -234,6 +234,9 @@ nav.tabs a.dot::after{content:"";position:absolute;top:6px;left:calc(50% + 10px)
 .clock .cd{font-size:18px;position:relative}.clock .cd .m{font-size:15px}
 .clock .cdt{font-size:15px;color:var(--muted);margin-top:2px;position:relative}
 .clock .ctz{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);opacity:.7;margin-top:8px;position:relative}
+.clock .cplace{background:none;border:0;padding:4px 8px;font:inherit;font-size:13px;font-weight:700;color:var(--ink);cursor:pointer;text-transform:none;letter-spacing:0;border-radius:10px}
+.clock .cplace:active{background:var(--layer)}
+.clock .ctzs{display:block;font-size:11px;letter-spacing:.06em;opacity:.8}
 /* notes */
 .notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:6px}
 .note-p{background:var(--nc);color:#3b2f28;border-radius:4px 4px 14px 4px;padding:12px 12px 8px;box-shadow:3px 4px 0 rgba(60,40,30,.12);transform:rotate(-.8deg);display:flex;flex-direction:column;gap:6px;position:relative}
