@@ -217,3 +217,67 @@ exports.dietNudge = functions.region('asia-southeast1').pubsub.schedule('every 1
   }
   if (sent) console.log('dietNudge', t, now, sent);
 });
+
+// Plan reminders (Akeep: every planned event should remind). Times are Malaysia time.
+//   10 pm  "Tomorrow" for plans that start tomorrow.
+//   6 am   a "Selamat pagi" greeting with today's plans (title, time, place, notes), including day k of a longer plan.
+// One notification per person per day lists all their plans; tag plans-<date>, so the 6 am one replaces last night's.
+// Everyone in the home gets plans for the whole family; a plan "For" one person also goes to that person.
+// Plans for a child also go to the adults, so parents are reminded of kids' plans. Example entries are skipped.
+const PLAN_REP = {weekly: 'every week', monthly: 'every month', yearly: 'every year'};
+const pDay = s => Date.parse(s + 'T00:00:00Z');
+const pAdd = (s, n) => new Date(pDay(s) + n * 864e5).toISOString().slice(0, 10);
+const pDiff = (a, b) => Math.round((pDay(b) - pDay(a)) / 864e5);
+// Same rules as occurs()/evDays()/evDayOf() in app.js.
+function planOn1(e, d){ if (!e.date || d < e.date || (e.until && d > e.until)) return false; if (d === e.date) return true;
+  return e.repeat === 'weekly' ? pDiff(e.date, d) % 7 === 0 : e.repeat === 'monthly' ? d.slice(8) === e.date.slice(8) : e.repeat === 'yearly' ? d.slice(5) === e.date.slice(5) : false; }
+const planDays = e => e.end && e.date && e.end > e.date ? Math.min(pDiff(e.date, e.end), 366) + 1 : 1;
+function planDayOf(e, d){ for (let k = 0, n = planDays(e); k < n; k++) if (planOn1(e, pAdd(d, -k))) return k + 1; return 0; }
+const planTime = s => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ''); if (!m) return ''; const h = +m[1], mi = +m[2]; return ((h + 11) % 12 + 1) + (mi ? ':' + m[2] : '') + (h < 12 ? ' am' : ' pm'); };
+const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// One line (plus a notes line) per plan.
+function planLine(p, names, me){ const e = p.e, n = planDays(e);
+  const bits = [planTime(e.time) || 'All day', clip(e.title || 'A plan', 60)];
+  if (n > 1) bits.push(`day ${p.k} of ${n}`);
+  if (e.place) bits.push('at ' + clip(e.place, 50));
+  if (e.who) bits.push(e.who === me ? 'for you' : names[e.who] ? 'for ' + names[e.who] : '');
+  return '• ' + bits.filter(Boolean).join(' · ') + (e.note ? '\n   Notes: ' + clip(e.note, 110) : ''); }
+// [title, body] for one person, or null. when: 'eve' (plans tomorrow) or 'am' (plans today).
+function planText(when, plans, name, names, me){
+  if (!plans.length) return null;
+  const list = plans.slice(0, 5).map(p => planLine(p, names, me)).join('\n') + (plans.length > 5 ? `\n+ ${plans.length - 5} more in the calendar` : '');
+  const one = plans.length === 1, nm = name ? ', ' + name : '';
+  if (when === 'eve') return [one ? `Tomorrow: ${clip(plans[0].e.title || 'a plan', 60)}` : `Tomorrow: ${plans.length} plans`,
+    `Just a heads-up${nm}, here is what's on tomorrow:\n${list}\nGet things ready tonight. Selamat malam! 🌙`];
+  return [`Selamat pagi${nm}! ☀️`, (one ? 'Today you have a plan:' : `Today you have ${plans.length} plans:`) + `\n${list}\nHave a lovely day! 💕`];
+}
+// Plans of one home for a day: 'eve' only those that start that day, 'am' every one on that day.
+function plansFor(events, d, when){ const out = [];
+  for (const e of events) { if (e.ex || e.gone) continue; const k = planDays(e) > 1 ? planDayOf(e, d) : (planOn1(e, d) ? 1 : 0);
+    if (!k || (when === 'eve' && k > 1)) continue; out.push({e, k}); }
+  return out.sort((a, b) => (a.e.time || '').localeCompare(b.e.time || '')); }
+// Who sees a plan: whole family -> everyone; for one person -> that person and the adults (kids' plans need a parent).
+const planFor = (e, member, kids) => !e.who || e.who === member || !kids.has(member);
+async function planNudge(when){
+  const fdb = admin.firestore(), today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const d = when === 'eve' ? pAdd(today, 1) : today; let sent = 0;
+  const homes = await fdb.collection('households').listDocuments(); // the household doc itself may not exist, only its collections
+  for (const h of homes) {
+    const base = `households/${h.id}`, tok = await fdb.collection(`${base}/tokens`).get(); if (tok.empty) continue;
+    const evs = await fdb.collection(`${base}/events`).get(); if (evs.empty) continue;
+    const plans = plansFor(evs.docs.map(x => x.data()), d, when); if (!plans.length) continue;
+    const mem = await fdb.collection(`${base}/members`).get();
+    const names = {}, kids = new Set(); mem.docs.forEach(x => { const m = x.data(); names[x.id] = String(m.name || '').trim(); if (m.role === 'Child') kids.add(x.id); });
+    const by = {}; tok.docs.forEach(x => { const m = x.data().member; if (m) (by[m] = by[m] || []).push(x.id); });
+    for (const [member, tokens] of Object.entries(by)) {
+      const mine = plans.filter(p => planFor(p.e, member, kids)); const txt = planText(when, mine, names[member], names, member); if (!txt) continue;
+      const res = await admin.messaging().sendEachForMulticast({ tokens, data: { title: txt[0], body: txt[1], url: './#plan', tag: `plans-${d}` },
+        webpush: { headers: { Urgency: 'high', TTL: when === 'eve' ? '28800' : '21600' } } });
+      sent += res.successCount;
+      await Promise.all(res.responses.map((r, i) => !r.success && DEAD.test((r.error && r.error.code) || '') ? fdb.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+    }
+  }
+  console.log('planNudge', when, d, sent);
+}
+exports.planEve = functions.region('asia-southeast1').pubsub.schedule('0 22 * * *').timeZone('Asia/Kuala_Lumpur').onRun(() => planNudge('eve'));
+exports.planMorning = functions.region('asia-southeast1').pubsub.schedule('0 6 * * *').timeZone('Asia/Kuala_Lumpur').onRun(() => planNudge('am'));
