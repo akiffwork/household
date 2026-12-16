@@ -154,7 +154,10 @@ const ERR_RE = /^(Could not|Not saved|Not allowed|Storage is full|Lost connectio
 // toast(msg, undoFn) or toast(msg, {undo, action:{label, fn}, icon:'ok'|'err'|'info'|'busy', ms}). Returns {update, close}.
 // Tap to keep it open, swipe sideways to dismiss. Several stack.
 function toast(msg, o){ if (typeof o === 'function') o = {undo: o}; o = o || {};
- const box = $('#toasts'); const el = document.createElement('div'); el.className = 'toast in'; el.setAttribute('role', 'status');
+ const box = $('#toasts');
+ // The same message twice shows once (it restarts the first one's timer instead of stacking).
+ const same = [...box.querySelectorAll('.toast:not(.out)')].find(t => t._msg === msg && !o.undo); if (same && same._api) { same._api.update(msg, o); return same._api; }
+ const el = document.createElement('div'); el._msg = msg; el.className = 'toast in'; el.setAttribute('role', 'status');
  let timer = null, hold = false, gone = false;
  const close = () => { if (gone) return; gone = true; clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 220); };
  const arm = ms => { clearTimeout(timer); const lf = el.querySelector('.life'); if (!ms) { if (lf) lf.remove(); return; } if (lf) lf.style.animationDuration = ms + 'ms'; if (!hold) timer = setTimeout(close, ms); el._ms = ms; el._t0 = Date.now(); };
@@ -172,7 +175,7 @@ function toast(msg, o){ if (typeof o === 'function') o = {undo: o}; o = o || {};
  const end = () => { if (x0 === null) return; x0 = null; el.style.transition = ''; if (Math.abs(dx) > 80) { el.style.transform = 'translateX(' + (dx > 0 ? 400 : -400) + 'px)'; close(); } else { el.style.transform = ''; el.style.opacity = ''; } if (Math.abs(dx) > 6) el.addEventListener('click', e => e.stopImmediatePropagation(), {capture: true, once: true}); };
  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
  box.appendChild(el); const all = box.querySelectorAll('.toast:not(.out)'); if (all.length > 3) all[0].querySelector('.x').click();
- return {update: (m, p) => { if (!gone) draw(m, p || {}); }, close}; }
+ el._api = {update: (m, p) => { if (!gone) draw(m, p || {}); }, close}; return el._api; }
 
 /* ---------- bottom sheet ---------- */
 let sheetSubmit = null;
@@ -668,7 +671,10 @@ function nafDueRows(){ const t = today(), k = ym(t), nk = addMonths(k, 1), out =
  nafPayers().filter(m => m.id === meId()).forEach(m => [k, nk].forEach(kk => { if (nafPaid(m, kk)) return; const dd = diff(nafDue(m, kk)); if (dd <= 3 && dd >= -10) out.push([m, kk]); }));
  return out; }
 // Tell the wife once when it arrives.
-function announceNafkah(){ if (!meId()) return; nafPayers().filter(m => m.nafkahTo === meId()).forEach(m => Object.entries(m.nafkahPaid || {}).forEach(([k, d]) => { const key = 'rumah:naf:' + m.id + ':' + k; let seen = true; try { seen = !!localStorage.getItem(key); localStorage.setItem(key, '1'); } catch(e) {} if (!seen && diff(d) >= -3) toast(m.name + ' has paid your nafkah for ' + mLabel(k) + ': ' + rm(m.nafkah), {icon:'heart', ms: 9000}); })); }
+// Like the other in-app notes: one toast, and only for a payment that arrives while the app is open.
+function announceNafkah(){ if (!meId()) return; const neu = []; nafPayers().filter(m => m.nafkahTo === meId()).forEach(m => Object.entries(m.nafkahPaid || {}).forEach(([k, d]) => { const key = 'rumah:naf:' + m.id + ':' + k; let seen = true; try { seen = !!localStorage.getItem(key); localStorage.setItem(key, '1'); } catch(e) {} if (!seen && diff(d) >= -3) neu.push([m, k]); }));
+ if (!neu.length || !isLive()) return; const [m, k] = neu[0];
+ toast(neu.length === 1 ? m.name + ' has paid your nafkah for ' + mLabel(k) + ': ' + rm(m.nafkah) : neu.length + ' nafkah payments came in', {icon:'heart', ms: 9000}); }
 
 /* ---------- zakat pendapatan: 2.5% of income, private to each person ---------- */
 // Nisab is set by each state's zakat centre from 85 g of gold (2026: WP RM33,996 a year; Selangor RM42,047 for Jan to Jun).
@@ -2515,10 +2521,10 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
   if (googleClientId) loadGoogle().catch(() => {});
   mode = 'loading'; render(); timer = setTimeout(() => { slow = true; render(); }, 10000);
   myMoney = {}; PRIV.forEach(c => { SS[c] = []; SPv[c] = []; });
-  const denied = e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); };
+  const denied = e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else if (!denied.said) { denied.said = true; toast('Lost connection to saved data. Reopen the app to try again.'); } };
   unsubs = [...PRIV.map(c => FB.onSnapshot(PC(c), s => { SPv[c] = s.docs.map(x => ({id: x.id, ...x.data()})); merge(c); render(); }, e => console.warn('private', c, e.code))),
    FB.onSnapshot(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), s => { myMoney = s.data() || {}; render(); }, e => console.warn('money', e.code)),
-   FB.onSnapshot(PC('inbox'), s => { const before = new Set(INBOX.map(x => x.id)), first = !inboxSeen; inboxSeen = true; INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); if (!first && isLive()) INBOX.filter(x => !before.has(x.id)).forEach(x => toast('New payment ' + rm2(x.amt) + (x.to ? ' to ' + x.to : ''), {icon: 'info', action: {label: 'Log', fn: () => logInbox(x)}, ms: 10000})); render(); }, e => console.warn('inbox', e.code))];
+   FB.onSnapshot(PC('inbox'), s => { const before = new Set(INBOX.map(x => x.id)), first = !inboxSeen; inboxSeen = true; INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); const nw = first || !isLive() ? [] : INBOX.filter(x => !before.has(x.id)); if (nw.length === 1) toast('New payment ' + rm2(nw[0].amt) + (nw[0].to ? ' to ' + nw[0].to : ''), {icon: 'info', action: {label: 'Log', fn: () => logInbox(nw[0])}, ms: 10000}); else if (nw.length) toast(nw.length + ' new payments to log', {icon: 'info', ms: 10000}); render(); }, e => console.warn('inbox', e.code))];
   unsubs.push(...COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { const rows = s.docs.map(x => ({id: x.id, ...x.data()})); if (PRIV.includes(c)) { SS[c] = rows; merge(c); } else S[c] = rows; if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
    denied)));
   LISTENERS.forEach(f => f(unsubs));
