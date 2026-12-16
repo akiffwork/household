@@ -852,21 +852,22 @@ function noteForm(to, re){ const others = S.members.filter(m => m.id !== meId())
  let geo = null, geoReq = 0; const geoShow = () => { const el = $('#nGeo'); if (!el) return; el.hidden = !geo; el.innerHTML = geo === 'busy' ? '📍 Finding where you are…' : geo && geo.place ? '📍 '+esc(geo.place)+' <button type="button" class="link" id="nGeoOff">Remove</button>' : ''; const off = $('#nGeoOff'); if (off) off.onclick = () => { geoReq++; geo = null; geoShow(); }; };
  setTimeout(() => $('#sheetForm textarea')?.focus(), 80); }
 const noteSeenNow = new Set();
-function noteSeen(){ if (ui.tab !== 'home' || document.hidden || !meId()) return; S.notes.filter(n => noteFresh(n) && !noteSeenNow.has(n.id)).forEach(n => { noteSeenNow.add(n.id); setTimeout(() => api.upd('notes', n.id, {seen: [...(n.seen||[]), meId()]}), 5000); }); }
+function noteSeen(){ if (ui.tab !== 'home' || document.hidden || !meId()) return; S.notes.filter(n => noteFresh(n) && !noteSeenNow.has(n.id)).forEach(n => { noteSeenNow.add(n.id); setTimeout(() => api.upd('notes', n.id, {seen: [...(n.seen||[]), meId()]}, true), 5000); }); }
 const announcedNotes = new Set();
 function announceNotes(){ const neu = S.notes.filter(n => noteFresh(n) && !announcedNotes.has(n.id)); if (!neu.length) return; neu.forEach(n => announcedNotes.add(n.id));
  const n = neu[0]; const msg = neu.length === 1 ? mName(n.from) + ': ' + (n.text.length > 70 ? n.text.slice(0,70) + '…' : n.text) : neu.length + ' new notes for you';
- if (ui.tab !== 'home') toast(msg, {icon:'heart', action: {label:'Read', fn: () => { location.hash = 'home'; }}, ms: 9000});
- if (document.hidden) sysNotify('New note', msg); }
+ if (ui.tab !== 'home' && isLive()) toast(msg, {icon:'heart', action: {label:'Read', fn: () => { location.hash = 'home'; }}, ms: 9000}); }
 
 /* ---------- "assigned to you" notes ---------- */
 const announced = new Set();
 function announce(list){ const neu = list.filter(c => !announced.has(c.id)); if (!neu.length) return; neu.forEach(c => announced.add(c.id));
  if (ui.tab === 'chores' && !document.hidden) { setTimeout(() => neu.forEach(c => api.upd('chores', c.id, {newFor: ''})), 4000); }
  const by = mName(neu[0].by); const msg = neu.length === 1 ? by + ' assigned you: ' + neu[0].title : neu.length + ' new chores for you, from ' + by + (neu.some(c => c.by !== neu[0].by) ? ' and others' : '');
- toast(msg, {icon:'info', action: {label:'View', fn: () => { location.hash = 'chores'; neu.forEach(c => api.upd('chores', c.id, {newFor: ''})); }}, ms: 9000});
- if (document.hidden) sysNotify('New chore for you', msg); }
-function sysNotify(title, body){ try { if (!('Notification' in window) || Notification.permission !== 'granted') return; navigator.serviceWorker.ready.then(r => r.showNotification(title, {body, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: 'rumah-chores'})).catch(() => new Notification(title, {body})); } catch(e) {} }
+ if (isLive()) toast(msg, {icon:'info', action: {label:'View', fn: () => { location.hash = 'chores'; neu.forEach(c => api.upd('chores', c.id, {newFor: ''})); }}, ms: 9000}); }
+// In-app notes only for things that arrive while the app is open. What came in while it was closed
+// goes under the bell, so opening the app never replays a pile of old changes.
+// (The phone's own notifications come from the push sender only, so they are never doubled here.)
+function isLive(){ if (mode === 'local') return true; if (!loaded) { isLive.t = 0; return false; } if (!isLive.t) isLive.t = Date.now(); return Date.now() - isLive.t > 4000; }
 // Push to this phone even when the app is closed: register a push token the sender (functions/) can use.
 let pushDone = false;
 async function registerPush(){ if (pushDone || !vapidKey || !fs || !user || !meId() || !('serviceWorker' in navigator) || Notification.permission !== 'granted') return; pushDone = true;
@@ -1579,13 +1580,13 @@ function badgeCount(){ const t = today(), id = meId(); if (!id) return 0; const 
  const ch = S.chores.filter(c => choreOpen(c) && (c.due||t) <= t && c.who === id).length;
  if (kidMode()) return ch;
  const bl = activeBills(k).filter(b => !(b.paid && b.paid[k]) && diff(billDue(b, k)) <= 0 && (fromPot(b) || fromMe(b))).length;
- return ch + toCheck().length + bl + INBOX.length; }
+ return ch + toCheck().length + bl + INBOX.length + bellUnread(); }
 function setBadge(){ try { const n = badgeCount(); if (n === setBadge.last) return; setBadge.last = n; if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch(e) {} }
 function render(){ try { render0(); } catch(er) { console.error(er); toast('Something went wrong showing this page: ' + (er && er.message || er)); } }
 function render0(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); purgeBin(); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
- let top = kidMode() ? '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="theme" aria-label="Theme">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="kidexit">🔒 Exit</button></div></div>' : '<div class="toprow"><button type="button" class="hname hbtn" data-act="settings" aria-label="Household settings">'+esc(s.name || 'Our home')+'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div style="display:flex;gap:8px"><button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear meb" data-act="me" aria-label="Me: my money, auto-log, look, sign out">'+(me() ? av(meId()) : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>')+'</button></div></div>';
+ let top = kidMode() ? '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="theme" aria-label="Theme">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="kidexit">🔒 Exit</button></div></div>' : '<div class="toprow"><button type="button" class="hname hbtn" data-act="settings" aria-label="Household settings">'+esc(s.name || 'Our home')+'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div style="display:flex;gap:8px">'+bellBtn()+'<button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear meb" data-act="me" aria-label="Me: my money, auto-log, look, sign out">'+(me() ? av(meId()) : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>')+'</button></div></div>';
  top += kidMode() && ui.tab === 'home' ? '<h1 class="tabtitle">Hi '+esc(mName(kidId))+'!</h1><div class="sub">Your chores, points and wishes</div>' : ui.tab === 'money' && !subOf() ? moneyHeader(ui.month || ym(today())) : '<h1 class="tabtitle">'+TITLES[subOf() || ui.tab][0]+'</h1><div class="sub">'+TITLES[subOf() || ui.tab][1]+'</div>';
  $('#top').innerHTML = top; document.body.classList.toggle('kid', kidMode());
  let body = '';
@@ -1612,7 +1613,7 @@ let slow = false;
 /* ---------- events ---------- */
 const byId = (c, id) => S[c].find(x => x.id === id);
 document.addEventListener('click', e => { const t = e.target.closest('button,[data-nopen],[data-edit-pk],[data-edit-extra],[data-edit-list],[data-edit-chore],[data-edit-reward],[data-edit-wish],[data-edit-house],[data-edit-bill],[data-edit-spend],[data-edit-g],[data-edit-tax],[data-edit-ev],a[data-money],a[data-plan],a[data-chore-seg]'); if (!t) return; const d = t.dataset;
- if (d.act) { e.preventDefault(); ({reload: () => location.reload(), freshload: async () => { try { await FB.terminate(fs); await FB.clearIndexedDbPersistence(fs); } catch(er) { console.warn(er); } location.reload(); }, tolong: () => tolongForm(), tolongbuy: () => tolongForm(null, 'buy'), payalerts: () => { closeSheet(); setTimeout(payAlertsForm, 50); }, ask: askForm, memories: memoriesForm, linktax: linkTax, shopdone: shopDone, shoplogged: () => { const bt = unloggedBuys(); markBuys(bt); toast('Marked ' + bt.length + ' item' + (bt.length === 1 ? '' : 's') + ' as already logged', {icon: 'ok'}); }, kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: () => { closeSheet(); setTimeout(settingsForm, 50); }, me: meForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
+ if (d.act) { e.preventDefault(); ({reload: () => location.reload(), freshload: async () => { try { await FB.terminate(fs); await FB.clearIndexedDbPersistence(fs); } catch(er) { console.warn(er); } location.reload(); }, bell: bellForm, tolong: () => tolongForm(), tolongbuy: () => tolongForm(null, 'buy'), payalerts: () => { closeSheet(); setTimeout(payAlertsForm, 50); }, ask: askForm, memories: memoriesForm, linktax: linkTax, shopdone: shopDone, shoplogged: () => { const bt = unloggedBuys(); markBuys(bt); toast('Marked ' + bt.length + ' item' + (bt.length === 1 ? '' : 's') + ' as already logged', {icon: 'ok'}); }, kidexit: exitKidForm, kidpin: () => { closeSheet(); setTimeout(() => pinForm(), 50); }, wish: () => wishForm(), bin: () => { closeSheet(); setTimeout(binForm, 50); }, addme: addMeForm, extra: () => extraForm(), 'money-eye': toggleMoney, note: () => noteForm(), theme: cycleTheme, settings: () => { closeSheet(); setTimeout(settingsForm, 50); }, me: meForm, chore: () => choreForm(), reward: () => rewardForm(), house: () => houseForm(), cats: catsForm, bill: () => billForm(), goal: () => goalForm(), receipt: () => receiptForm(), examples: loadExamples, copylist: copyList, signin: signIn, notify: askNotify, drivepick: () => { closeSheet(); chooseDriveFolder(); }, drivecopy: () => copyPending(true), signout: () => { closeSheet(); signOut(); }, event: () => eventForm(), fillmeals: fillMeals, newlist: () => listForm(), mealgroc: mealGroceries, dishes: dishesForm})[d.act]?.(); return; }
  if (d.give) return giveForm(d.give);
  if (d.spent) return spentForm(d.spent);
  if (d.repay) { const l = S.pocket.find(x => x.id === d.repay); if (l) repayForm(l); return; }
@@ -1901,19 +1902,14 @@ async function kdMoveNotes(){ const list = kdOldNotes(); if (!list.length || !kd
  catch(e) { t.update(kdErr(e), {icon: 'err'}); } }
 const _memoriesFormD = memoriesForm; memoriesForm = (...a) => { const r = _memoriesFormD(...a); try { const c = kdCfg(); if (kdOn() && c.mem && !$('#kdMem')) $('#sheetBody').insertAdjacentHTML('beforeend', '<p class="note" id="kdMem">Also kept in Google Drive. <a class="link" target="_blank" rel="noopener" href="https://drive.google.com/drive/folders/' + esc(c.mem) + '">Open Memories folder</a></p>'); } catch(e) {} return r; };
 
-/* ---------- chore notifications stay until the chore is done  ----------
-   Akeep wants chore pushes to keep nagging, so the count on the phone only goes away when the work is done.
-   sw.js shows chore pushes (tag chore-<id>) with requireInteraction + renotify, and tapping one opens Chores
-   without clearing it. Here, each render clears the chore notifications whose chore is finished: done since
-   the notification came, a one-off chore ticked, the chore deleted (after a 2-minute grace, in case this phone has not synced it yet), or given to someone else.
-   Other notifications (notes, payments) are unchanged. choreNudge (functions) repeats open chores at 1 pm and 8 pm. */
-function kcnSweep(){ if (!('serviceWorker' in navigator) || !loaded || kcnSweep.busy) return; kcnSweep.busy = true;
- navigator.serviceWorker.getRegistration().then(r => r ? r.getNotifications() : []).then(ns => { const me = meId();
-  ns.filter(n => /^chore-/.test(n.tag || '')).forEach(n => { const c = S.chores.find(x => x.id === n.tag.slice(6));
-   const t = new Date(n.timestamp || Date.now()), since = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
-   if ((!c && Date.now() - (n.timestamp || 0) > 120000) || (c && !choreOpen(c)) || (c && me && c.who && c.who !== me) || (c && (c.done || []).some(e => !e.missed && e.d >= since))) n.close(); }); })
-  .catch(() => {}).finally(() => { kcnSweep.busy = false; }); }
-const _renderCN = render; render = (...a) => { const r = _renderCN(...a); try { kcnSweep(); } catch(e) {} return r; };
+/* ---------- phone notifications are cleared when the app opens ----------
+   Akeep: opening the app should not bring a pile of notifications. Once the app is open (and each time it comes
+   back to the front), every Rumah notification on this phone is cleared: what they said is under the bell. */
+function clearShown(){ if (!('serviceWorker' in navigator)) return;
+ navigator.serviceWorker.getRegistration().then(r => r && r.getNotifications ? r.getNotifications() : []).then(ns => ns.forEach(n => n.close())).catch(() => {});
+ setBadge.last = undefined; setBadge(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && loaded) clearShown(); });
+const _renderCN = render; render = (...a) => { const r = _renderCN(...a); try { if (loaded && !clearShown.done) { clearShown.done = true; clearShown(); } } catch(e) {} return r; };
 
 
 /* ---------- Tax split into Household and Mine, like Money (from Rumah Kita) ----------
@@ -2463,6 +2459,44 @@ function oops(e, where){ const msg = String((e && (e.message || e.reason && e.re
  try { toast('Something went wrong (' + where + '): ' + msg + '. A screenshot helps fix it.', {icon: 'err', ms: 15000}); } catch(x) {} }
 window.addEventListener('error', e => { if (e && e.message && !/ResizeObserver|Script error/.test(e.message)) oops(e.error || e.message, (e.filename || '').split('/').pop() + ':' + (e.lineno || '')); });
 
+/* ---------- the bell: what the family changed, with an unread count ----------
+   Akeep: like Facebook, a bell with a number. Tapping it lists who added, changed or deleted what, and when,
+   and marks it all read. It is worked out from each entry's history (who changed what) and the Bin, so nothing
+   extra is saved per change. Only "read up to" is saved, in my private people/<email>/me/bell, so both of my phones agree. */
+let BELL = {};
+const bellDoc = () => FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'bell');
+LISTENERS.push(unsubs => { BELL = {}; unsubs.push(FB.onSnapshot(bellDoc(), s => { BELL = {...(s.data() || {}), ok: true}; render(); }, e => console.warn('bell', e.code))); });
+if (DEMO) try { BELL = {...JSON.parse(localStorage.getItem('rumah-demo:bell') || '{}'), ok: true}; } catch(e) {}
+const BELL_TAB = {chores:'chores', rewards:'chores', wishes:'wishes', spend:'money', bills:'money', goals:'money', cats:'money', extras:'money', pocket:'money', tax:'tax', events:'plan', lists:'plan', dishes:'plan', upkeep:'house', notes:'home', members:'home'};
+const BELL_KIND = {spend:'spending entry', upkeep:'house job', cats:'budget category', pocket:'pocket money entry'};
+const BELL_WORD = {added:'added', changed:'updated', deleted:'deleted'};
+// Before the first visit to the bell, the last 2 days count as new.
+const bellSeen = () => BELL.seenAt || new Date(Date.now() - 2 * 864e5).toISOString();
+const bellName = x => { x = x || {}; const t = x.title || x.name || x.merchant || x.text || x.note || ''; return String(t).replace(/\s+/g, ' ').trim().slice(0, 70); };
+function bellItems(){ const me = meId(); if (!me) return [];
+ const since = new Date(Date.now() - 14 * 864e5).toISOString(), out = [];
+ TRACK.forEach(c => (S[c] || []).forEach(x => { if (x.ex) return; (x.hist || []).forEach(e => { if (e.by && e.by !== me && e.at && e.at > since) out.push({c, id: x.id, by: e.by, at: e.at, a: e.a, name: bellName(x)}); }); }));
+ (S.trash || []).forEach(t => { if (t.by && t.by !== me && t.at && t.at > since && !(t.data && t.data.ex)) out.push({c: t.col, id: t.oid, by: t.by, at: t.at, a: 'deleted', name: bellName(t.data)}); });
+ out.sort((p, q) => q.at.localeCompare(p.at));
+ // Many quick edits to one entry by one person show once.
+ const last = {}; return out.filter(i => { const k = i.c + '|' + i.id + '|' + i.by + '|' + i.a, prev = last[k]; last[k] = i.at; return !prev || Date.parse(prev) - Date.parse(i.at) > 30 * 60000; }).slice(0, 60); }
+function bellUnread(){ if (kidMode() || !meId() || !BELL.ok) return 0; const s = bellSeen(); return bellItems().filter(i => i.at > s).length; }
+const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0"/></svg>';
+function bellBtn(){ if (!meId()) return ''; const n = bellUnread();
+ return '<button class="gear themeb bellb" data-act="bell" aria-label="'+(n ? n + ' new ' + (n === 1 ? 'change' : 'changes') : 'Changes by the family')+'">'+BELL_SVG+(n ? '<b class="bellc">'+(n > 99 ? '99+' : n)+'</b>' : '')+'</button>'; }
+function bellMarkRead(){ const now = stampNow(); BELL = {...BELL, seenAt: now, ok: true};
+ if (fs && mode === 'db') guard(FB.setDoc(bellDoc(), {seenAt: now}, {merge: true})); else try { localStorage.setItem('rumah-demo:bell', JSON.stringify({seenAt: now})); } catch(e) {}
+ render(); }
+function bellForm(){ const seen = bellSeen(), items = bellItems();
+ const row = i => { const kind = (BELL_KIND[i.c] || BINCOL[i.c] || i.c).toLowerCase(), live = i.a !== 'deleted' && byId(i.c, i.id);
+  return '<div class="row bellrow'+(i.at > seen ? ' unread' : '')+'"'+(live && BELL_TAB[i.c] ? ' role="button" tabindex="0" data-bell-go="'+esc(BELL_TAB[i.c])+'"' : '')+'>'+av(i.by)+'<div class="main"><div class="t">'+esc(mName(i.by))+' '+esc(BELL_WORD[i.a] || i.a)+' '+(/^[aeiou]/.test(kind) ? 'an ' : 'a ')+esc(kind)+'</div><div class="m">'+(i.name ? '"'+esc(i.name)+'" · ' : '')+esc(ago(i.at))+'</div></div></div>'; };
+ const neu = items.filter(i => i.at > seen), old = items.filter(i => i.at <= seen);
+ openSheet({title: 'What changed', body: items.length
+  ? (neu.length ? '<div class="bellh">New</div>' + neu.map(row).join('') : '') + (old.length ? '<div class="bellh">Earlier</div>' + old.map(row).join('') : '') + '<p class="note">Changes by the family in the last 14 days. Deleted entries wait in the Bin for 30 days.</p>'
+  : '<div class="empty"><b>Nothing new</b>When someone in the family adds, changes or deletes something, it shows here.</div>'});
+ $('#sheetBody').querySelectorAll('[data-bell-go]').forEach(el => { const go = () => { closeSheet(); location.hash = el.dataset.bellGo; }; el.onclick = go; el.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } }; });
+ if (neu.length || !BELL.seenAt) bellMarkRead(); }
+
 /* ---------- boot ---------- */
 ui.month = ym(today()); ui.calMonth = ui.month; route();
 (async () => {
@@ -2484,7 +2518,7 @@ ui.month = ym(today()); ui.calMonth = ui.month; route();
   const denied = e => { if (e.code === 'permission-denied') { mode = 'denied'; render(); } else toast('Lost connection to saved data. Reopen the app to try again.'); };
   unsubs = [...PRIV.map(c => FB.onSnapshot(PC(c), s => { SPv[c] = s.docs.map(x => ({id: x.id, ...x.data()})); merge(c); render(); }, e => console.warn('private', c, e.code))),
    FB.onSnapshot(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), s => { myMoney = s.data() || {}; render(); }, e => console.warn('money', e.code)),
-   FB.onSnapshot(PC('inbox'), s => { const before = new Set(INBOX.map(x => x.id)), first = !inboxSeen; inboxSeen = true; INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); if (!first) INBOX.filter(x => !before.has(x.id)).forEach(x => toast('New payment ' + rm2(x.amt) + (x.to ? ' to ' + x.to : ''), {icon: 'info', action: {label: 'Log', fn: () => logInbox(x)}, ms: 10000})); render(); }, e => console.warn('inbox', e.code))];
+   FB.onSnapshot(PC('inbox'), s => { const before = new Set(INBOX.map(x => x.id)), first = !inboxSeen; inboxSeen = true; INBOX = s.docs.map(x => ({id: x.id, ...x.data()})); if (!first && isLive()) INBOX.filter(x => !before.has(x.id)).forEach(x => toast('New payment ' + rm2(x.amt) + (x.to ? ' to ' + x.to : ''), {icon: 'info', action: {label: 'Log', fn: () => logInbox(x)}, ms: 10000})); render(); }, e => console.warn('inbox', e.code))];
   unsubs.push(...COLS.map(c => FB.onSnapshot(P(c), {includeMetadataChanges: true}, s => { const rows = s.docs.map(x => ({id: x.id, ...x.data()})); if (PRIV.includes(c)) { SS[c] = rows; merge(c); } else S[c] = rows; if (!s.metadata.fromCache) { loaded = true; slow = false; clearTimeout(timer); } if (mode === 'loading') mode = 'db'; render(); },
    denied)));
   LISTENERS.forEach(f => f(unsubs));
