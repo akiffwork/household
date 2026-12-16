@@ -461,3 +461,13 @@ body.ondwiz #fab{display:none}
 .dres .btn.dw{background:var(--sage);color:#fff;box-shadow:0 3px 0 color-mix(in srgb,var(--sage) 65%,#000)}
 .dres .btn.dk{color:var(--chili)}
 @media (max-width:360px){.dres .btn{font-size:14px;padding:12px 2px}}
+/* Bell: what the family changed, with an unread count */
+.bellb{position:relative}
+.bellb svg{width:21px;height:21px}
+.bellc{position:absolute;top:-5px;right:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--mango);color:#3a2010;font-size:11.5px;font-weight:800;line-height:20px;text-align:center;box-shadow:1.5px 2px 0 rgba(0,0,0,.18);transform:rotate(-4deg)}
+.bellh{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 2px}
+.bellh:first-child{margin-top:0}
+.bellrow[role=button]{cursor:pointer}
+.bellrow .t{font-weight:600}
+.bellrow.unread .t{font-weight:800}
+.bellrow.unread::after{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--pandan);box-shadow:1px 1px 0 var(--layer)}

@@ -7,46 +7,64 @@ admin.initializeApp();
 
 const DEAD = /registration-token-not-registered|invalid-registration-token|invalid-argument/;
 
+// Pushes are grouped, never one per change (Akeep: no flood of notifications when opening the app).
+// Each kind of push has one tag, so a new one replaces the old one on the phone, and one Web Push Topic,
+// so pushes waiting for a phone that is offline replace each other instead of all arriving at once.
+// Everything else the family changed is listed under the bell in the app.
+const push = (tokens, data, ttl) => admin.messaging().sendEachForMulticast({ tokens, data,
+  webpush: { headers: { Urgency: 'high', TTL: String(ttl || 86400), Topic: String(data.tag || 'rumah').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'rumah' } } });
+const forget = (db, base, tokens, res) => Promise.all(res.responses.map((r, i) =>
+  !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+const lower = s => String(s || '').toLowerCase();
+const list = (a, n) => a.slice(0, n).map(t => '• ' + t).join('\n') + (a.length > n ? `\n+ ${a.length - n} more` : '');
+
+// Sends a push when chores are newly given to someone. Editing a chore, or putting a deleted one back
+// (Undo or the Bin), does not push again. One notification lists all the chores still new for that person.
 exports.choreAssigned = functions
   .region('asia-southeast1')
   .firestore.document('households/{h}/chores/{id}')
   .onWrite(async (change, ctx) => {
     const after = change.after.exists ? change.after.data() : null;
-    if (!after || !after.newFor) return;
-    const before = change.before.exists ? change.before.data() : {};
-    if (before.newFor === after.newFor && before.who === after.who) return; // nothing new
+    if (!after || !after.newFor || after.ex) return;
+    if (change.before.exists) {
+      const before = change.before.data();
+      if (before.newFor === after.newFor) return; // nothing new
+    } else {
+      // A brand new chore has one history line and a fresh stamp. A restored one brings its old history back.
+      const fresh = after.edAt && Date.now() - Date.parse(after.edAt) < 10 * 60000;
+      if ((after.hist || []).length > 1 || !fresh) return;
+    }
     if (after.tolongAt && Date.now() - Date.parse(after.tolongAt) < 120000) return; // the "minta tolong" note already sent one push
 
     const db = admin.firestore();
     const base = `households/${ctx.params.h}`;
-    const [bySnap, tokSnap] = await Promise.all([
+    const [bySnap, tokSnap, toSnap, newSnap] = await Promise.all([
       after.by ? db.doc(`${base}/members/${after.by}`).get() : Promise.resolve(null),
       db.collection(`${base}/tokens`).where('member', '==', after.newFor).get(),
+      db.doc(`${base}/members/${after.newFor}`).get(),
+      db.collection(`${base}/chores`).where('newFor', '==', after.newFor).get(),
     ]);
     if (tokSnap.empty) return;
-
     const byName = bySnap && bySnap.exists ? bySnap.data().name : 'Someone';
-    const toSnap = await db.doc(`${base}/members/${after.newFor}`).get();
     const toName = toSnap.exists ? toSnap.data().name : '';
+    const titles = newSnap.docs.map(d => d.data()).filter(c => !c.ex && !(c.freq === 'once' && c.doneAt)).map(c => c.title || 'a chore');
+    if (!titles.includes(after.title || 'a chore')) titles.unshift(after.title || 'a chore');
     const tokens = tokSnap.docs.map(d => d.id);
-    const res = await admin.messaging().sendEachForMulticast({
-      tokens,
-      data: {
-        title: `${byName} assigned a chore for you!`,
-        body: `${toName ? toName + ', tolong ' : 'Tolong '}${(after.title || 'buat satu kerja').toLowerCase()}. Terima kasih! Love, ${byName} 💕`,
-        url: './#chores',
-        tag: `chore-${ctx.params.id}`,
-      },
-      webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+    const res = await push(tokens, titles.length > 1 ? {
+      title: `${titles.length} new chores for you`,
+      body: `${list(titles, 4)}\nTerima kasih! Love, ${byName} 💕`,
+      url: './#chores', tag: 'chores-new',
+    } : {
+      title: `${byName} assigned a chore for you!`,
+      body: `${toName ? toName + ', tolong ' : 'Tolong '}${lower(after.title || 'buat satu kerja')}. Terima kasih! Love, ${byName} 💕`,
+      url: './#chores', tag: 'chores-new',
     });
-    // Forget phones that uninstalled the app or turned notifications off.
-    await Promise.all(res.responses.map((r, i) =>
-      !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+    await forget(db, base, tokens, res);
   });
 
-// Chore reminders (Akeep: chore notifications stay until done). At 1 pm and 8 pm Malaysia time, every chore given
-// to someone that is due today or late and not done pushes again to that person's phones. The tag chore-<id>
-// replaces the earlier notification for the same chore, so each chore shows once, and the app clears it when done.
+// Chore reminders. At 1 pm and 8 pm Malaysia time, each person gets ONE notification that lists their chores
+// due today or late and not done (it used to be one per chore, each one staying and alerting again).
+// On-time-only chores (like solat) whose day has passed are missed, not late, so they are left out.
 const myDate = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 exports.choreNudge = functions.region('asia-southeast1').pubsub.schedule('0 13,20 * * *').timeZone('Asia/Kuala_Lumpur').onRun(async () => {
   const db = admin.firestore(); const t = myDate(); let sent = 0;
@@ -57,17 +75,24 @@ exports.choreNudge = functions.region('asia-southeast1').pubsub.schedule('0 13,2
     if (tok.empty || ch.empty) continue;
     const names = Object.fromEntries(mem.docs.map(d => [d.id, d.data().name || '']));
     const toks = {}; tok.docs.forEach(d => { const m = d.data().member; if (m) (toks[m] = toks[m] || []).push(d.id); });
+    const due = {};
     for (const c of ch.docs) { const x = c.data();
-      if (!x.who || !toks[x.who] || (x.freq === 'once' && x.doneAt) || !x.due || x.due > t) continue;
-      const late = x.due < t, nm = names[x.who] || '';
-      const tokens = toks[x.who];
-      const res = await admin.messaging().sendEachForMulticast({ tokens,
-        data: { title: late ? `Chore still waiting: ${x.title || 'a chore'}` : `Chore for today: ${x.title || 'a chore'}`,
-          body: `${nm ? nm + ', tolong ' : 'Tolong '}siapkan ${(x.title || 'kerja ini').toLowerCase()}${late ? ' (lewat)' : ''}. Tick it done in Rumah to clear this.`,
-          url: './#chores', tag: `chore-${c.id}` },
-        webpush: { headers: { Urgency: 'high', TTL: '21600' } } });
+      if (x.ex || !x.who || !toks[x.who] || (x.freq === 'once' && x.doneAt) || !x.due || x.due > t) continue;
+      if (x.strict && x.due < t) continue;
+      (due[x.who] = due[x.who] || []).push({ title: x.title || 'a chore', late: x.due < t });
+    }
+    for (const [who, items] of Object.entries(due)) {
+      const tokens = toks[who], nm = names[who] || '', late = items.filter(i => i.late).length;
+      const one = items.length === 1;
+      const res = await push(tokens, {
+        title: one ? (items[0].late ? `Chore still waiting: ${items[0].title}` : `Chore for today: ${items[0].title}`)
+          : `${items.length} chores waiting${late ? ` (${late} late)` : ''}`,
+        body: one ? `${nm ? nm + ', tolong ' : 'Tolong '}siapkan ${lower(items[0].title)}${items[0].late ? ' (lewat)' : ''}. Tick it done in Rumah.`
+          : `${nm ? nm + ', tolong siapkan:' : 'Tolong siapkan:'}\n${list(items.map(i => i.title + (i.late ? ' (lewat)' : '')), 5)}\nTick them done in Rumah.`,
+        url: './#chores', tag: 'chores-due',
+      }, 21600);
       sent += res.successCount;
-      await Promise.all(res.responses.map((r, i) => !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+      await forget(db, base, tokens, res);
     }
   }
   console.log('choreNudge', t, sent);
@@ -92,13 +117,9 @@ exports.noteAdded = functions
     const tokens = docs.map(d => d.id);
     const raw = n.text || '';
     const text = (n.photo ? '📷 ' : '') + (raw ? (raw.length > 240 ? raw.slice(0, 240) + '…' : raw) : 'Sent you a selfie');
-    const res = await admin.messaging().sendEachForMulticast({
-      tokens,
-      data: { title: n.title ? String(n.title).slice(0, 80) : `Note from ${fromName}`, body: text, url: n.kind === 'tolong' ? './#chores' : './#home', tag: `note-${ctx.params.id}` },
-      webpush: { headers: { Urgency: 'high', TTL: '86400' } },
-    });
-    await Promise.all(res.responses.map((r, i) =>
-      !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+    // One tag for notes: a newer note replaces the older one on the phone. All of them are under the bell.
+    const res = await push(tokens, { title: n.title ? String(n.title).slice(0, 80) : `Note from ${fromName}`, body: text, url: n.kind === 'tolong' ? './#chores' : './#home', tag: 'notes' });
+    await forget(db, base, tokens, res);
   });
 
 // Payment alerts from a phone (Android automation app or iPhone Shortcut).
@@ -168,13 +189,10 @@ exports.payIn = functions
     const tokSnap = await db.collection(`${base}/tokens`).where('member', '==', member).get();
     if (!tokSnap.empty) {
       const tokens = tokSnap.docs.map(d => d.id);
-      const r = await admin.messaging().sendEachForMulticast({
-        tokens,
-        data: { title: `Log RM ${amt.toFixed(2)}${to ? ' at ' + to : ''}?`, body: 'Tap to add it to Rumah', url: './#home', tag: `pay-${ref.id}`, always: '1' },
-        webpush: { headers: { Urgency: 'high', TTL: '86400' } },
-      });
-      await Promise.all(r.responses.map((x, i) =>
-        !x.success && DEAD.test((x.error && x.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+      // One payment notification at a time; when more are waiting, it says how many. The app lists them all.
+      const waiting = (await inbox.get()).size;
+      const r = await push(tokens, { title: `Log RM ${amt.toFixed(2)}${to ? ' at ' + to : ''}?`, body: waiting > 1 ? `Tap to add it to Rumah (${waiting} payments waiting)` : 'Tap to add it to Rumah', url: './#home', tag: 'pay', always: '1' });
+      await forget(db, base, tokens, r);
     }
     res.status(200).send('ok');
   });
@@ -209,10 +227,9 @@ exports.dietNudge = functions.region('asia-southeast1').pubsub.schedule('every 1
       const s = await db.doc(`${base}/people/${email}/me/diet`).get(); const d = s.exists ? s.data() : null;
       if (!d || !d.diet || d.rem === false || (d.mute && d.mute >= t)) continue;
       const due = dietDue(d, now, t); if (!due) continue;
-      const res = await admin.messaging().sendEachForMulticast({ tokens, data: { title: due[0], body: due[1], url: './#diet', tag: 'diet' },
-        webpush: { headers: { Urgency: 'high', TTL: '1800' } } });
+      const res = await push(tokens, { title: due[0], body: due[1], url: './#diet', tag: 'diet' }, 1800);
       sent += res.successCount;
-      await Promise.all(res.responses.map((r, i) => !r.success && DEAD.test((r.error && r.error.code) || '') ? db.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+      await forget(db, base, tokens, res);
     }
   }
   if (sent) console.log('dietNudge', t, now, sent);
@@ -271,10 +288,9 @@ async function planNudge(when){
     const by = {}; tok.docs.forEach(x => { const m = x.data().member; if (m) (by[m] = by[m] || []).push(x.id); });
     for (const [member, tokens] of Object.entries(by)) {
       const mine = plans.filter(p => planFor(p.e, member, kids)); const txt = planText(when, mine, names[member], names, member); if (!txt) continue;
-      const res = await admin.messaging().sendEachForMulticast({ tokens, data: { title: txt[0], body: txt[1], url: './#plan', tag: `plans-${d}` },
-        webpush: { headers: { Urgency: 'high', TTL: when === 'eve' ? '28800' : '21600' } } });
+      const res = await push(tokens, { title: txt[0], body: txt[1], url: './#plan', tag: 'plans' }, when === 'eve' ? 28800 : 21600);
       sent += res.successCount;
-      await Promise.all(res.responses.map((r, i) => !r.success && DEAD.test((r.error && r.error.code) || '') ? fdb.doc(`${base}/tokens/${tokens[i]}`).delete() : null));
+      await forget(fdb, base, tokens, res);
     }
   }
   console.log('planNudge', when, d, sent);
