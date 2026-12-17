@@ -80,7 +80,7 @@ const SS = {}, SPv = {}; PRIV.forEach(c => { SS[c] = []; SPv[c] = []; });
 function merge(c){ S[c] = PRIV.includes(c) ? [...SS[c], ...SPv[c]] : S[c]; }
 const isPriv = (c, id) => !!(S[c].find(x => x.id === id) || {}).priv;
 let myMoney = {};
-function saveMyMoney(d){ myMoney = {...myMoney, ...d}; if (fs) return guard(FB.setDoc(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), myMoney)); try { localStorage.setItem('rumah-demo:mymoney', JSON.stringify(myMoney)); } catch(e) {} render(); }
+function saveMyMoney(d){ myMoney = {...myMoney, ...d}; if (fs) return guard(FB.setDoc(FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'money'), myMoney), 'my money'); try { localStorage.setItem('rumah-demo:mymoney', JSON.stringify(myMoney)); } catch(e) {} render(); }
 function lsLoad(c){ try { return JSON.parse(localStorage.getItem('rumah-demo:'+c) || '{}'); } catch(e) { return {}; } }
 function lsSave(c){ try { localStorage.setItem('rumah-demo:'+c, JSON.stringify(mem[c])); } catch(e) {} }
 function localEmit(c){ S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); render(); }
@@ -91,20 +91,37 @@ const bg = f => { const was = bgWrite; bgWrite = true; try { return f(); } final
 // iPhone (Safari) can drop the app's saved copy (IndexedDB) after it sits in the background. Nothing saves until the app reloads.
 const idbLost = e => !!e && /indexed ?db|indexed database/i.test(String(e.message || e));
 let saveQuiet = 0, idbSaid = false;
-function saveErr(e, quiet){ console.error(e);
+// Every failed save is written down on this phone (and, when it can be, in errlog/<email> for the family to see),
+// with what was being saved and where in the app, so the real cause can be found. Household > Save problems shows them.
+const ERRKEY = 'rumah:saveErrs';
+const saveErrsHere = () => { try { return JSON.parse(localStorage.getItem(ERRKEY) || '[]'); } catch(er) { return []; } };
+let errlogAt = 0;
+function noteSaveErr(e, path, from, quiet){ const x = {at: new Date().toISOString(), code: String((e && e.code) || ''), msg: String((e && e.message) || e || '').slice(0, 200), path: path || '', from: from || '', bg: !!quiet};
+ const list = saveErrsHere(); const last = list[list.length - 1];
+ if (last && last.code === x.code && last.path === x.path && last.msg === x.msg) { last.n = (last.n || 1) + 1; last.at = x.at; } else list.push(x);
+ const keep = list.slice(-15); try { localStorage.setItem(ERRKEY, JSON.stringify(keep)); } catch(er) {}
+ if (fs && user && Date.now() - errlogAt > 60e3) { errlogAt = Date.now(); try { FB.setDoc(D('errlog', myKey()), {list: keep, ua: navigator.userAgent.slice(0, 160), who: meId() || '', at: x.at}).catch(() => {}); } catch(er) {} } }
+const callerOf = () => { try { return (new Error().stack || '').split('\n').map(l => l.trim()).filter(l => l && !/guard|callerOf|Error/.test(l)).slice(1, 4).map(l => l.replace(/https?:\/\/[^\s)]*\//g, '').replace(/^at /, '')).join(' < ').slice(0, 200); } catch(er) { return ''; } };
+function saveErrForm(){ const fmt = x => '<div class="row"><div class="main"><div class="t">'+esc(x.code || 'error')+(x.n > 1 ? ' ×'+x.n : '')+' · '+esc(x.path || '?')+'</div><div class="m">'+esc(ago(x.at))+(x.bg ? ' · by the app itself' : '')+'<br>'+esc(x.msg)+(x.from ? '<br><small>'+esc(x.from)+'</small>' : '')+'</div></div></div>';
+ const mine = saveErrsHere().slice().reverse();
+ openSheet({title: 'Save problems', body: '<p class="note" style="margin-top:0">Saves that failed on this phone, newest first. A screenshot of this helps find the cause.</p>' + (mine.length ? mine.map(fmt).join('') : '<p class="note">None on this phone.</p>') + '<div id="errFam"></div>' + (mine.length ? '<p><button type="button" class="link" id="errClr">Clear this list</button></p>' : '')});
+ const c = $('#errClr'); if (c) c.onclick = () => { try { localStorage.removeItem(ERRKEY); } catch(er) {} if (fs && user) FB.deleteDoc(D('errlog', myKey())).catch(() => {}); closeSheet(); };
+ if (fs && user) FB.getDocs(P('errlog')).then(sn => { const el = $('#errFam'); if (!el) return; const o = sn.docs.filter(d => d.id !== myKey()); if (!o.length) return;
+  el.innerHTML = o.map(d => { const v = d.data() || {}; return '<label>'+esc(mName(v.who) !== 'Anyone' ? mName(v.who) : d.id)+'\'s phone</label>' + (v.list || []).slice().reverse().map(fmt).join('') + '<p class="note">'+esc(v.ua || '')+'</p>'; }).join(''); }, () => {}); }
+function saveErr(e, quiet, path, from){ console.error(e, path, from); noteSaveErr(e, path, from, quiet);
  if (idbLost(e)) { if (idbSaid) return; idbSaid = true; return toast('Could not save: this phone closed the app\'s saved copy. Reload to fix it.', {action: {label: 'Reload', fn: () => location.reload()}, ms: 15000}); }
  if (quiet) return;
  // One toast at a time: once shown, the same failure is not shown again for a minute (5 minutes after you close it).
  if (Date.now() < saveQuiet) return;
  saveQuiet = Date.now() + 60e3;
- toast(e && e.code === 'permission-denied' ? 'Not saved: this Google account is not on the family list.' : e && e.code === 'resource-exhausted' ? 'Storage is full. Delete old receipts first.' : 'Could not save. Check your connection and try again.', {ms: 6000, onClose: byYou => { if (byYou) saveQuiet = Date.now() + 5 * 60e3; }}); }
+ toast(e && e.code === 'permission-denied' ? 'Not saved: this Google account is not on the family list.' : e && e.code === 'resource-exhausted' ? 'Storage is full. Delete old receipts first.' : 'Could not save. Check your connection and try again.', {ms: 6000, action: {label: 'Details', fn: saveErrForm}, onClose: byYou => { if (byYou) saveQuiet = Date.now() + 5 * 60e3; }}); }
 // Writes show on screen at once and sync in the background (also when offline), so we never wait for the server.
-function guard(p){ const quiet = bgWrite; p.catch(e => saveErr(e, quiet)); return Promise.resolve(true); }
+function guard(p, path){ const quiet = bgWrite, from = callerOf(); p.catch(e => saveErr(e, quiet, path, from)); return Promise.resolve(true); }
 const api = {
- add(c,d){ if (fs) return guard(FB.addDoc(d.priv ? PC(c) : P(c), d)); const id = rid(); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
- set(c,id,d){ if (fs) return guard(FB.setDoc(d.priv ? DP(c,id) : D(c,id), d)); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
- upd(c,id,d){ if (fs) return guard(FB.updateDoc(isPriv(c,id) ? DP(c,id) : D(c,id), d)); mem[c][id] = {...mem[c][id], ...d}; lsSave(c); localEmit(c); return Promise.resolve(true); },
- del(c,id){ if (fs) return guard(FB.deleteDoc(isPriv(c,id) ? DP(c,id) : D(c,id))); delete mem[c][id]; lsSave(c); localEmit(c); return Promise.resolve(true); }
+ add(c,d){ if (fs) return guard(FB.addDoc(d.priv ? PC(c) : P(c), d), 'add ' + c); const id = rid(); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ set(c,id,d){ if (fs) return guard(FB.setDoc(d.priv ? DP(c,id) : D(c,id), d), 'set ' + c + '/' + id); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ upd(c,id,d){ if (fs) return guard(FB.updateDoc(isPriv(c,id) ? DP(c,id) : D(c,id), d), 'update ' + c + '/' + id + ' (' + Object.keys(d).join(',').slice(0, 60) + ')'); mem[c][id] = {...mem[c][id], ...d}; lsSave(c); localEmit(c); return Promise.resolve(true); },
+ del(c,id){ if (fs) return guard(FB.deleteDoc(isPriv(c,id) ? DP(c,id) : D(c,id)), 'delete ' + c + '/' + id); delete mem[c][id]; lsSave(c); localEmit(c); return Promise.resolve(true); }
 };
 const strip = o => { const {id, ...r} = o; return JSON.parse(JSON.stringify(r)); };
 /* ---------- who changed what, the Bin, and locks ---------- */
@@ -355,7 +372,7 @@ async function putFile(blob, type, name, thumb, priv){ const id = rid(); const F
  if (!fs) { demoFiles.set(id, blob); return {id, type, name, n: 0, thumb}; }
  const b64 = (await dataUrl(blob)).split(',')[1]; const n = Math.ceil(b64.length / CH); const b = FB.writeBatch(fs);
  for (let i = 0; i < n; i++) b.set(FD(id + '_' + i), {d: b64.slice(i*CH, (i+1)*CH), i, n});
- guard(b.commit()); fileUrls.set(id, URL.createObjectURL(blob)); return {id, type, name, n, thumb, ...(priv ? {priv: true} : {})}; }
+ guard(b.commit(), 'photo upload'); fileUrls.set(id, URL.createObjectURL(blob)); return {id, type, name, n, thumb, ...(priv ? {priv: true} : {})}; }
 async function getFileUrl(f){ if (!f || !f.id) return ''; if (fileUrls.has(f.id)) return fileUrls.get(f.id);
  let blob = demoFiles.get(f.id);
  if (!blob && fs) { const parts = []; for (let i = 0; i < (f.n||0); i++) { const s = await FB.getDoc(f.priv ? DP('files', f.id + '_' + i) : D('files', f.id + '_' + i)); if (!s.exists()) throw {code:'missing'}; parts.push(s.data().d); }
@@ -519,6 +536,7 @@ function settingsForm(){ const s = settings();
  '<label>Family members</label>' + (S.members.length ? S.members.map(m => '<div class="row" style="flex-wrap:wrap"><button type="button" class="avt" data-avt="'+esc(m.id)+'" aria-label="Change '+esc(m.name)+'\'s picture">'+av(m.id)+'</button><div class="avgridw" style="flex-basis:100%;order:9">'+picGrid(m).replace('<div class="avgrid"', '<div class="avgrid" hidden')+'</div><div class="main" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,8em);gap:8px"><input name="mn_'+esc(m.id)+'" value="'+esc(m.name)+'" aria-label="Name"><select name="mr_'+esc(m.id)+'" aria-label="Role">'+opt('', 'Role', m.role || '')+ROLES.map(r => opt(r, r, m.role)).join('')+'</select><input name="me_'+esc(m.id)+'" value="'+esc(m.email)+'" type="email" placeholder="Google email they sign in with" aria-label="Google email" style="grid-column:1/-1"'+(m.role === 'Child' ? ' hidden' : '')+'><label class="mini"><span>Birthday'+(m.bday ? ' <span class="m">· '+esc(ageTxt(m))+'</span>' : '')+'</span><input type="date" name="mb_'+esc(m.id)+'" value="'+esc(m.bday||'')+'"></label><label class="mini"'+(m.role === 'Child' ? ' hidden' : '')+'>'+'<span>Anniversary'+(m.anniv ? ' <span class="m">· '+esc(annTxt(m.anniv))+'</span>' : '')+'</span><input type="date" name="ma_'+esc(m.id)+'" value="'+esc(m.anniv||'')+'"></label></div>'+(m.id === meId() ? '<span class="tag ok">You</span>' : '<button type="button" class="link" data-rm="'+esc(m.id)+'" style="color:var(--chili)">Remove</button>')+'</div>').join('') + '<p class="note">Give each adult the Google email they sign in with, so the app knows who is who. Children need only a name. Tap a picture to change it.</p>' : '<p class="note">Nobody added yet.</p>') +
  field('Add someone', '<div class="two" style="grid-template-columns:minmax(0,1fr) minmax(0,7em) auto">'+inp('newm','','placeholder="Name" autocomplete="off"')+'<select name="newr" aria-label="Role">'+ROLES.map(r => opt(r, r, S.members.length ? 'Child' : '')).join('')+'</select><button type="button" class="btn" id="addm">Add</button></div>') +
  '<div class="colors" style="margin-top:10px">'+COLORS.map((c,i) => '<label><input type="radio" name="mc" value="'+c+'"'+(i === S.members.length % COLORS.length ? ' checked' : '')+'><span style="background:'+c+'"></span></label>').join('')+'</div>' +
+ '<label>Save problems</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="errShow">'+(saveErrsHere().length ? 'See '+saveErrsHere().length+' on this phone' : 'Check')+'</button></div>' +
  '<label>Try it out</label><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn ghost" id="exLoad">Fill with example data</button><button type="button" class="btn ghost" id="exClear">Remove example data</button></div>' +
  (S.members.some(m => m.role === 'Child') ? '<label>Kids view</label><div class="row" style="border:0;padding-top:0;flex-wrap:wrap;gap:8px"><div class="main" style="flex-basis:100%"><div class="m">Hand this phone to a child: they only see their chores, points, notes and wishes. Leaving needs the parent PIN.</div></div>'+S.members.filter(m => m.role === 'Child').map(m => '<button type="button" class="btn ghost" data-kid="'+esc(m.id)+'">Open '+esc(m.name)+'\'s view</button>').join('')+'<button type="button" class="link" data-act="kidpin">'+(settings().kidPin ? 'Change PIN' : 'Set PIN')+'</button></div>' : '') + '<label>Bin</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deleted entries wait here for 30 days so you can bring them back. '+(S.trash.length ? S.trash.length + ' in the Bin now.' : 'Empty now.')+'</div></div><button type="button" class="btn ghost" data-act="bin">Open Bin</button></div>' + '<label>Start fresh</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="m">Deletes every chore, bill, spending, saving, receipt, event, meal, list and grocery item for both of you. Keeps family members who have an email, the household name, and your Drive folder.</div></div><button type="button" class="btn ghost" id="wipeAll" style="color:var(--chili)">Delete everything</button></div>' +
  (driveAvail() ? '<label>Google Drive folder for photos</label><div class="row" style="border:0;padding-top:0"><div class="main"><div class="t">'+(s.drive && s.drive.root ? esc(s.drive.name || 'Chosen folder') : 'No folder chosen')+'</div><div class="m">'+(s.drive && s.drive.root ? (pickedHere() ? 'Connected on this phone.' : 'Not connected on this phone yet. Tap Connect and pick the same folder.') : 'Pick your shared folder. Photos and receipts go there. Each of you does this once on your own phone.')+'</div></div><button type="button" class="btn ghost" data-act="drivepick">'+(s.drive && s.drive.root ? (pickedHere() ? 'Change' : 'Connect') : 'Choose')+'</button></div>' + kdRow() : ''),
@@ -530,6 +548,7 @@ function settingsForm(){ const s = settings();
  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (b.dataset.arm) { api.del('members', b.dataset.rm); setTimeout(settingsForm, 60); } else { b.dataset.arm = 1; b.textContent = 'Tap to confirm'; } });
  if (f.zon) { f.zon.onchange = () => { $('#zbox').hidden = !f.zon.checked; }; f.zst.onchange = () => { const n = NISAB.find(x => x[0] === f.zst.value); f.znis.value = n && n[1] ? n[1] : ''; }; }
  $('#exLoad').onclick = () => { loadExamples(); closeSheet(); };
+ $('#errShow').onclick = () => { closeSheet(); setTimeout(saveErrForm, 50); };
  $('#exClear').onclick = () => { let n = 0; COLS.forEach(c => S[c].filter(x => x.ex).forEach(x => { if (c === 'members' && x.email) { api.upd('members', x.id, {ex: false, chip: 0}); return; } n++; delFile(x.file); api.del(c, x.id, true); })); closeSheet(); toast(n ? 'Removed ' + n + ' example entries' : 'No example data left', {icon: n ? 'ok' : 'info'}); };
  $('#wipeAll').onclick = e => { const b = e.currentTarget; if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Tap again to delete all'; return; } closeSheet(); wipeAll(); };
 }
@@ -2013,7 +2032,7 @@ const RM_WEEK = 7700; // kcal in about 1 kg of body fat
 
 /* ---------- storage ---------- */
 const dietDoc = () => FB.doc(fs, 'households', HOUSEHOLD, 'people', myKey(), 'me', 'diet');
-function dietSave(){ DIET = JSON.parse(JSON.stringify(DIET)); if (fs && mode === 'db') return guard(FB.setDoc(dietDoc(), DIET)); try { localStorage.setItem('rumah-demo:diet', JSON.stringify(DIET)); } catch(e) {} render(); }
+function dietSave(){ DIET = JSON.parse(JSON.stringify(DIET)); if (fs && mode === 'db') return guard(FB.setDoc(dietDoc(), DIET), 'my diet'); try { localStorage.setItem('rumah-demo:diet', JSON.stringify(DIET)); } catch(e) {} render(); }
 function chalPut(id, doc){ if (fs && mode === 'db') return guard(FB.setDoc(FB.doc(fs, 'households', HOUSEHOLD, 'dietchal', id), doc)); const i = DCH.findIndex(c => c.id === id); if (i >= 0) DCH[i] = {id, ...doc}; else DCH.push({id, ...doc}); dchLocal(); }
 function chalPatch(id, patch){ if (fs && mode === 'db') return guard(FB.updateDoc(FB.doc(fs, 'households', HOUSEHOLD, 'dietchal', id), patch));
  const c = DCH.find(x => x.id === id); if (!c) return; Object.entries(patch).forEach(([k, v]) => { const p = k.split('.'); let o = c; while (p.length > 1) { const q = p.shift(); o = o[q] = o[q] || {}; } o[p[0]] = v; }); dchLocal(); }
@@ -2403,7 +2422,7 @@ function hoOrder(p){ const o = ((p && p.order) || []).filter(k => HKEYS.includes
  return o; }
 const hoCustom = () => !!(HOMEP && ((HOMEP.order || []).length || (HOMEP.hide || []).length));
 const hoOK = () => !kidMode() && (mode === 'db' || mode === 'local');
-function hoSave(p){ HOMEP = p; if (fs && mode === 'db' && myKey()) guard(FB.setDoc(homeDoc(), p)); else try { localStorage.setItem('rumah-demo:home', JSON.stringify(p)); } catch(e) {} }
+function hoSave(p){ HOMEP = p; if (fs && mode === 'db' && myKey()) guard(FB.setDoc(homeDoc(), p), 'my home layout'); else try { localStorage.setItem('rumah-demo:home', JSON.stringify(p)); } catch(e) {} }
 function hoKey(c){ const h = c.querySelector(':scope > h3, :scope > summary'), t = h ? h.textContent.trim() : '';
  const m = HCARDS.find(([, , f]) => f(c, t)); return m ? m[0] : null; }
 function hoSplit(h){ const t = document.createElement('template'); t.innerHTML = h; const top = [], by = {};
@@ -2507,7 +2526,7 @@ const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 function bellBtn(){ if (!meId()) return ''; const n = bellUnread();
  return '<button class="gear themeb bellb" data-act="bell" aria-label="'+(n ? n + ' new ' + (n === 1 ? 'change' : 'changes') : 'Changes by the family')+'">'+BELL_SVG+(n ? '<b class="bellc">'+(n > 99 ? '99+' : n)+'</b>' : '')+'</button>'; }
 function bellMarkRead(){ const now = stampNow(); BELL = {...BELL, seenAt: now, ok: true};
- if (fs && mode === 'db') guard(FB.setDoc(bellDoc(), {seenAt: now}, {merge: true})); else try { localStorage.setItem('rumah-demo:bell', JSON.stringify({seenAt: now})); } catch(e) {}
+ if (fs && mode === 'db') guard(FB.setDoc(bellDoc(), {seenAt: now}, {merge: true}), 'bell read'); else try { localStorage.setItem('rumah-demo:bell', JSON.stringify({seenAt: now})); } catch(e) {}
  render(); }
 function bellForm(){ const seen = bellSeen(), items = bellItems();
  const row = i => { const kind = (BELL_KIND[i.c] || BINCOL[i.c] || i.c).toLowerCase(), live = i.a !== 'deleted' && byId(i.c, i.id);
