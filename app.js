@@ -84,9 +84,22 @@ function saveMyMoney(d){ myMoney = {...myMoney, ...d}; if (fs) return guard(FB.s
 function lsLoad(c){ try { return JSON.parse(localStorage.getItem('rumah-demo:'+c) || '{}'); } catch(e) { return {}; } }
 function lsSave(c){ try { localStorage.setItem('rumah-demo:'+c, JSON.stringify(mem[c])); } catch(e) {} }
 function localEmit(c){ S[c] = Object.entries(mem[c]).map(([id,v]) => ({id, ...v})); render(); }
-function saveErr(e){ console.error(e); toast(e && e.code === 'permission-denied' ? 'Not saved: this Google account is not on the family list.' : e && e.code === 'resource-exhausted' ? 'Storage is full. Delete old receipts first.' : 'Could not save. Check your connection and try again.'); }
+// Saves the app makes by itself (rolling missed chores on, emptying the Bin, marking notes seen) fail quietly:
+// they run on every screen refresh, so a toast for them would come back each time it is closed.
+let bgWrite = false;
+const bg = f => { const was = bgWrite; bgWrite = true; try { return f(); } finally { bgWrite = was; } };
+// iPhone (Safari) can drop the app's saved copy (IndexedDB) after it sits in the background. Nothing saves until the app reloads.
+const idbLost = e => !!e && /indexed ?db|indexed database/i.test(String(e.message || e));
+let saveQuiet = 0, idbSaid = false;
+function saveErr(e, quiet){ console.error(e);
+ if (idbLost(e)) { if (idbSaid) return; idbSaid = true; return toast('Could not save: this phone closed the app\'s saved copy. Reload to fix it.', {action: {label: 'Reload', fn: () => location.reload()}, ms: 15000}); }
+ if (quiet) return;
+ // One toast at a time: once shown, the same failure is not shown again for a minute (5 minutes after you close it).
+ if (Date.now() < saveQuiet) return;
+ saveQuiet = Date.now() + 60e3;
+ toast(e && e.code === 'permission-denied' ? 'Not saved: this Google account is not on the family list.' : e && e.code === 'resource-exhausted' ? 'Storage is full. Delete old receipts first.' : 'Could not save. Check your connection and try again.', {ms: 6000, onClose: byYou => { if (byYou) saveQuiet = Date.now() + 5 * 60e3; }}); }
 // Writes show on screen at once and sync in the background (also when offline), so we never wait for the server.
-function guard(p){ p.catch(saveErr); return Promise.resolve(true); }
+function guard(p){ const quiet = bgWrite; p.catch(e => saveErr(e, quiet)); return Promise.resolve(true); }
 const api = {
  add(c,d){ if (fs) return guard(FB.addDoc(d.priv ? PC(c) : P(c), d)); const id = rid(); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
  set(c,id,d){ if (fs) return guard(FB.setDoc(d.priv ? DP(c,id) : D(c,id), d)); mem[c][id] = d; lsSave(c); localEmit(c); return Promise.resolve(true); },
@@ -115,7 +128,8 @@ const binTitle = t => { const d = t.data || {}; return d.title || d.name || d.no
 const BINCOL = {chores:'Chore', spend:'Spending', bills:'Commitment', goals:'Savings goal', events:'Event', lists:'List', tax:'Tax receipt', upkeep:'House', rewards:'Reward', notes:'Note', pocket:'Pocket money', extras:'Extra chip-in', cats:'Category', members:'Family member', dishes:'Dish'};
 function binForm(){ const items = S.trash.slice().sort((a, b) => (b.at||'').localeCompare(a.at||''));
  openSheet({title: 'Bin', body: '<p class="note" style="margin-top:0">Deleted entries stay here for 30 days. Restore puts them back exactly as they were.</p>' + (items.length ? items.map(t => '<div class="row"><div class="main"><div class="t">'+esc(binTitle(t))+'</div><div class="m">'+esc(BINCOL[t.col] || t.col)+' · deleted by '+esc(mName(t.by))+' '+esc(ago(t.at))+'</div></div><button type="button" class="btn ghost" data-restore="'+esc(t.id)+'">Restore</button></div>').join('') : '<div class="m" style="color:var(--muted)">The Bin is empty.</div>')}); }
-function purgeBin(){ const cut = new Date(Date.now() - 30*864e5).toISOString(); (S.trash || []).filter(t => (t.at||'') < cut).forEach(t => { raw.del('trash', t.id); const f = t.data && t.data.file; if (f) setTimeout(() => delFile(f), 100); }); }
+const purgedNow = new Set();
+function purgeBin(){ const cut = new Date(Date.now() - 30*864e5).toISOString(); (S.trash || []).filter(t => (t.at||'') < cut && !purgedNow.has(t.id)).forEach(t => { purgedNow.add(t.id); raw.del('trash', t.id); const f = t.data && t.data.file; if (f) setTimeout(() => delFile(f), 100); }); }
 const settings = () => S.settings.find(s => s.id === 'home') || {};
 const member = id => S.members.find(m => m.id === id);
 function av(id, size){ const m = member(id); if (!m) return '<span class="av" style="background:var(--line);color:var(--muted)'+(size?';width:'+size+'px;height:'+size+'px':'')+'">?</span>'; if (m.pic === 'photo' && okPhoto(m.photo)) return '<span class="av avp" title="'+esc(m.name)+'"><img src="'+m.photo+'" alt=""></span>'; if (m.pic && AVMAP[m.pic]) return '<span class="av avp" title="'+esc(m.name)+'">'+AVMAP[m.pic][2]+'</span>'; return '<span class="av" title="'+esc(m.name)+'" style="background:'+esc(m.color||COLORS[0])+'">'+esc((m.name||'?').trim().charAt(0).toUpperCase())+'</span>'; }
@@ -159,22 +173,22 @@ function toast(msg, o){ if (typeof o === 'function') o = {undo: o}; o = o || {};
  const same = [...box.querySelectorAll('.toast:not(.out)')].find(t => t._msg === msg && !o.undo); if (same && same._api) { same._api.update(msg, o); return same._api; }
  const el = document.createElement('div'); el._msg = msg; el.className = 'toast in'; el.setAttribute('role', 'status');
  let timer = null, hold = false, gone = false;
- const close = () => { if (gone) return; gone = true; clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 220); };
+ const close = byYou => { if (gone) return; gone = true; clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 220); if (o.onClose) try { o.onClose(byYou === true); } catch(er) {} };
  const arm = ms => { clearTimeout(timer); const lf = el.querySelector('.life'); if (!ms) { if (lf) lf.remove(); return; } if (lf) lf.style.animationDuration = ms + 'ms'; if (!hold) timer = setTimeout(close, ms); el._ms = ms; el._t0 = Date.now(); };
  const draw = (m, p) => { const icon = p.icon || (ERR_RE.test(m) ? 'err' : 'ok'); el.className = 'toast ' + icon + (hold ? ' hold' : '');
   const acts = []; if (p.undo) acts.push(['Undo', p.undo]); if (p.action) acts.push([p.action.label, p.action.fn]);
   el.innerHTML = '<span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">'+TICON[icon]+'</svg></span><span class="msg">'+esc(m)+'</span>' + (acts.length ? '<span class="acts">'+acts.map((a,i) => '<button type="button" data-i="'+i+'">'+esc(a[0])+'</button>').join('')+'</span>' : '') + '<button type="button" class="x" aria-label="Dismiss">×</button>' + (icon === 'busy' ? '' : '<i class="life"></i>');
   el.querySelectorAll('.acts button').forEach(b => b.onclick = ev => { ev.stopPropagation(); acts[+b.dataset.i][1](); close(); });
-  el.querySelector('.x').onclick = ev => { ev.stopPropagation(); close(); };
+  el.querySelector('.x').onclick = ev => { ev.stopPropagation(); close(true); };
   arm(p.ms !== undefined ? p.ms : icon === 'busy' ? 0 : (acts.length ? 7000 : 4500)); };
  draw(msg, o);
  el.addEventListener('click', () => { hold = !hold; el.classList.toggle('hold', hold); if (hold) clearTimeout(timer); else if (el._ms) timer = setTimeout(close, 2500); });
  let x0 = null, dx = 0;
  el.addEventListener('pointerdown', ev => { if (ev.target.closest('button')) return; x0 = ev.clientX; dx = 0; el.style.transition = 'none'; });
  el.addEventListener('pointermove', ev => { if (x0 === null) return; dx = ev.clientX - x0; if (Math.abs(dx) > 6) { el.style.transform = 'translateX(' + dx + 'px) rotate(' + dx/40 + 'deg)'; el.style.opacity = String(1 - Math.min(1, Math.abs(dx)/220)); } });
- const end = () => { if (x0 === null) return; x0 = null; el.style.transition = ''; if (Math.abs(dx) > 80) { el.style.transform = 'translateX(' + (dx > 0 ? 400 : -400) + 'px)'; close(); } else { el.style.transform = ''; el.style.opacity = ''; } if (Math.abs(dx) > 6) el.addEventListener('click', e => e.stopImmediatePropagation(), {capture: true, once: true}); };
+ const end = () => { if (x0 === null) return; x0 = null; el.style.transition = ''; if (Math.abs(dx) > 80) { el.style.transform = 'translateX(' + (dx > 0 ? 400 : -400) + 'px)'; close(true); } else { el.style.transform = ''; el.style.opacity = ''; } if (Math.abs(dx) > 6) el.addEventListener('click', e => e.stopImmediatePropagation(), {capture: true, once: true}); };
  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
- box.appendChild(el); const all = box.querySelectorAll('.toast:not(.out)'); if (all.length > 3) all[0].querySelector('.x').click();
+ box.appendChild(el); const all = box.querySelectorAll('.toast:not(.out)'); if (all.length > 3) all[0]._api.close();
  el._api = {update: (m, p) => { if (!gone) draw(m, p || {}); }, close}; return el._api; }
 
 /* ---------- bottom sheet ---------- */
@@ -536,7 +550,9 @@ const nowHM = () => { try { return new Intl.DateTimeFormat('en-GB', {timeZone: '
 // On-time-only chores (like solat): past their time they are missed, not late.
 const missedNow = c => c.strict && choreOpen(c) && !!c.due && (c.due < today() || (c.due === today() && !!c.byTime && nowHM() > c.byTime));
 // After their day, on-time-only chores log a miss and move to the next day they are due.
-function rollMissed(){ const t = today(); S.chores.filter(c => c.strict && choreOpen(c) && c.due && c.due < t).forEach(c => {
+// Each chore is rolled on once per opening of the app, so a save that fails is not sent again on every refresh.
+const rolledNow = new Set();
+function rollMissed(){ const t = today(); S.chores.filter(c => c.strict && choreOpen(c) && c.due && c.due < t && !rolledNow.has(c.id + ':' + c.due + ':' + t)).forEach(c => { rolledNow.add(c.id + ':' + c.due + ':' + t);
  const done = [...(c.done||[])]; let d = c.due, n = 0; const who = c.who || '';
  if (c.freq === 'once') { if (!done.some(e => e.missed && e.due === d)) done.push({d, by: who, p: 0, due: d, missed: true}); api.upd('chores', c.id, {done: done.slice(-1000), doneAt: d, missed: true}, true); return; }
  const step = x => c.freq === 'daily' ? addDays(x,1) : c.freq === 'weekly' ? addDays(x,7) : c.freq === 'biweekly' ? addDays(x,14) : (() => { const k = addMonths(ym(x),1); return k + '-' + String(Math.min(pd(c.due).getDate(), daysIn(k))).padStart(2,'0'); })();
@@ -858,7 +874,7 @@ function noteForm(to, re){ const others = S.members.filter(m => m.id !== meId())
  let geo = null, geoReq = 0; const geoShow = () => { const el = $('#nGeo'); if (!el) return; el.hidden = !geo; el.innerHTML = geo === 'busy' ? '📍 Finding where you are…' : geo && geo.place ? '📍 '+esc(geo.place)+' <button type="button" class="link" id="nGeoOff">Remove</button>' : ''; const off = $('#nGeoOff'); if (off) off.onclick = () => { geoReq++; geo = null; geoShow(); }; };
  setTimeout(() => $('#sheetForm textarea')?.focus(), 80); }
 const noteSeenNow = new Set();
-function noteSeen(){ if (ui.tab !== 'home' || document.hidden || !meId()) return; S.notes.filter(n => noteFresh(n) && !noteSeenNow.has(n.id)).forEach(n => { noteSeenNow.add(n.id); setTimeout(() => api.upd('notes', n.id, {seen: [...(n.seen||[]), meId()]}, true), 5000); }); }
+function noteSeen(){ if (ui.tab !== 'home' || document.hidden || !meId()) return; S.notes.filter(n => noteFresh(n) && !noteSeenNow.has(n.id)).forEach(n => { noteSeenNow.add(n.id); setTimeout(() => bg(() => api.upd('notes', n.id, {seen: [...(n.seen||[]), meId()]}, true)), 5000); }); }
 const announcedNotes = new Set();
 function announceNotes(){ const neu = S.notes.filter(n => noteFresh(n) && !announcedNotes.has(n.id)); if (!neu.length) return; neu.forEach(n => announcedNotes.add(n.id));
  const n = neu[0]; const msg = neu.length === 1 ? mName(n.from) + ': ' + (n.text.length > 70 ? n.text.slice(0,70) + '…' : n.text) : neu.length + ' new notes for you';
@@ -1589,7 +1605,7 @@ function badgeCount(){ const t = today(), id = meId(); if (!id) return 0; const 
  return ch + toCheck().length + bl + INBOX.length + bellUnread(); }
 function setBadge(){ try { const n = badgeCount(); if (n === setBadge.last) return; setBadge.last = n; if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch(e) {} }
 function render(){ try { render0(); } catch(er) { console.error(er); toast('Something went wrong showing this page: ' + (er && er.message || er)); } }
-function render0(){ if (!render.rolling) { render.rolling = true; try { rollMissed(); purgeBin(); } finally { render.rolling = false; } }
+function render0(){ if (!render.rolling) { render.rolling = true; try { bg(rollMissed); bg(purgeBin); } finally { render.rolling = false; } }
  const a = document.activeElement, keep = a && a.id && $('#main').contains(a) ? {id: a.id, v: a.value, s: a.selectionStart} : null;
  const s = settings();
  let top = kidMode() ? '<div class="toprow"><div class="hname">'+esc(s.name || 'Our home')+'</div><div style="display:flex;gap:8px"><button class="gear themeb" data-act="theme" aria-label="Theme">'+THEME_ICON[themePref()]+'</button><button class="gear" data-act="kidexit">🔒 Exit</button></div></div>' : '<div class="toprow"><button type="button" class="hname hbtn" data-act="settings" aria-label="Household settings">'+esc(s.name || 'Our home')+'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div style="display:flex;gap:8px">'+bellBtn()+'<button class="gear themeb" data-act="money-eye" aria-pressed="'+hideMoney+'" aria-label="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'" title="'+(hideMoney ? 'Show amounts' : 'Hide amounts')+'">'+(hideMoney ? EYE_OFF : EYE)+'</button><button class="gear meb" data-act="me" aria-label="Me: my money, auto-log, look, sign out">'+(me() ? av(meId()) : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>')+'</button></div></div>';
