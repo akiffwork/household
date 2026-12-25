@@ -471,3 +471,7 @@ body.ondwiz #fab{display:none}
 .bellrow .t{font-weight:600}
 .bellrow.unread .t{font-weight:800}
 .bellrow.unread::after{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--pandan);box-shadow:1px 1px 0 var(--layer)}
+/* groceries: delete button on each item */
+.gx{flex:none;width:40px;height:40px;border:0;background:none;color:var(--muted);font-size:15px;display:grid;place-items:center}
+.gchip{padding:0;gap:0;margin:0 6px 8px 0;max-width:100%}
+.gchip [data-need]{min-width:0;min-height:40px;border:0;background:none;color:inherit;font:inherit;padding:8px 0 8px 14px;overflow:hidden;text-overflow:ellipsis}
