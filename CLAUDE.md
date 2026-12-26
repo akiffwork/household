@@ -5,7 +5,7 @@ Akeep's family PWA, shared with his spouse: chores and points, money, bills, goa
 ## Files
 
 - `index.html` loads `app.js` as one ES module and registers `sw.js`.
-- `app.js` (about 430 KB, 2,500+ long lines) holds the whole app. **Never read it whole.** Find what you need with `grep -n '^function NAME\|^const NAME' app.js`, then read only that range with an offset and limit.
+- `app.js` (about 430 KB, 2,500+ long lines) holds the whole app. **Never read it whole.** Find what you need with `grep -nE '^(async )?function NAME\b|^(const|let) NAME\b' app.js`, then read only that range with an offset and limit.
 - `style.css`, `avatars.js`, `config.js` (Firebase config, household emails), `manifest.webmanifest`, `icons/`.
 - `sw.js` caches the app shell. After changing any app file, bump `V` in `sw.js` (for example `rumah-v91` to `rumah-v92`) so phones get the new version.
 - `lib/jspdf.umd.min.js` is a vendored, minified library. Don't read or edit it.
