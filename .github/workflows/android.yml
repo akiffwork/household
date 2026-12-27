@@ -1,8 +1,11 @@
 name: Build Android app
 # Builds Rumah.apk (the web app full screen + bank-notification auto-log) and publishes it as a GitHub release.
-# Needs one secret, APK_KEY_PASS: a long password you choose. The first run makes the signing key with it
-# and saves it (password-protected) as android/rumah.p12. Never change the password or delete that file,
-# or phones can't install updates over the old app.
+# Needs two secrets:
+#   APK_KEY_PASS      the signing key's password.
+#   APK_KEYSTORE_B64  the signing key file (rumah.p12) as base64. Make it with: base64 -w0 rumah.p12
+# The key file is never kept in the repo (the repo is public). Use the same key for every release,
+# or phones can't install updates over the old app. If the password is set but the key secret is
+# missing, the build stops instead of making a new key.
 on:
   workflow_dispatch: {}
   push:
@@ -25,16 +28,16 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - name: Make the signing key (first run only)
-        if: env.KEY_PASS != '' && hashFiles('android/rumah.p12') == '' && github.event_name != 'pull_request'
+      - name: Restore the signing key from the APK_KEYSTORE_B64 secret
+        if: env.KEY_PASS != ''
+        env:
+          KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
         run: |
-          keytool -genkeypair -keystore android/rumah.p12 -storetype PKCS12 -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
-            -alias rumah -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Rumah, O=Rumah, C=MY"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add android/rumah.p12
-          git commit -m "Android signing key (protected by the APK_KEY_PASS secret)"
-          git pull --rebase && git push
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::APK_KEY_PASS is set but APK_KEYSTORE_B64 is missing. Add the signing key as a secret (base64 -w0 rumah.p12). Not making a new key, so phones can still update."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/rumah.p12
       - name: Build
         working-directory: android
         run: |
@@ -44,6 +47,9 @@ jobs:
       - name: Key fingerprint (for assetlinks.json)
         if: env.KEY_PASS != ''
         run: keytool -list -v -keystore android/rumah.p12 -storepass "$KEY_PASS" | grep -m1 SHA256
+      - name: Remove the signing key from the runner
+        if: always()
+        run: rm -f android/rumah.p12
       - uses: actions/upload-artifact@v4
         with: { name: Rumah-apk, path: out/Rumah.apk }
       - name: Publish release

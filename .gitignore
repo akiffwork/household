@@ -3,3 +3,8 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+# Signing keys and their passwords never go in the repo (the repo is public).
+*.p12
+*.jks
+*.keystore
+key.properties
