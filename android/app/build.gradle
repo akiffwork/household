@@ -1,6 +1,8 @@
 plugins { id 'com.android.application' }
 
 def vc = (System.getenv('VERSION_CODE') ?: '1') as int
+// The key file is not in the repo: CI writes it from the APK_KEYSTORE_B64 secret. For a local
+// release build, put rumah.p12 in android/ (it is git-ignored) and set KEY_PASS.
 def keyPass = System.getenv('KEY_PASS')
 
 android {
